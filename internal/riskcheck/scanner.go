@@ -244,6 +244,31 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 	cacheTTL := time.Duration(cfg.CacheTTLHours) * time.Hour
 	now := time.Now().UTC()
 
+	// Prune expired cache entries and enforce a hard 5000-entry cap so memory
+	// and disk footprint stay bounded over long-running deployments.
+	const maxCacheEntries = 5000
+	s.mu.Lock()
+	for ipKey, item := range s.cache {
+		if ts, err := time.Parse(time.RFC3339, item.CheckedAt); err != nil || now.Sub(ts) >= cacheTTL {
+			delete(s.cache, ipKey)
+		}
+	}
+	if len(s.cache) > maxCacheEntries {
+		type kv struct {
+			ip string
+			ts string
+		}
+		all := make([]kv, 0, len(s.cache))
+		for k, v := range s.cache {
+			all = append(all, kv{ip: k, ts: v.CheckedAt})
+		}
+		sort.Slice(all, func(i, j int) bool { return all[i].ts < all[j].ts })
+		for i := 0; i < len(all)-maxCacheEntries; i++ {
+			delete(s.cache, all[i].ip)
+		}
+	}
+	s.mu.Unlock()
+
 	uniqueIPs := make(map[string]netip.Addr)
 	for _, addr := range s.hooks.CollectEgressIPs() {
 		if !addr.IsValid() {

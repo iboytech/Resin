@@ -568,27 +568,33 @@ export function NodesPage() {
       header: t("出口 IP"),
       cell: (info) => {
         const val = info.getValue() || "-";
+        return (
+          <div style={{ maxWidth: "120px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={val}>
+            {val}
+          </div>
+        );
+      },
+    }),
+    col.display({
+      id: "ip_risk",
+      header: t("IP 风险"),
+      cell: (info) => {
         const row = info.row.original;
         const score = row.ip_risk_score;
         const tags = row.ip_risk_tags ?? [];
         const detectedRegion = (row.ip_risk_region || "").trim().toLowerCase();
         const nodeRegion = (row.region || "").trim().toLowerCase();
         const regionMismatch = Boolean(detectedRegion) && detectedRegion !== nodeRegion;
+        if (score === undefined && tags.length === 0 && !regionMismatch) {
+          return <span className="muted">-</span>;
+        }
         const riskVariant =
           score === undefined ? "neutral" : score >= 75 ? "danger" : score >= 50 ? "warning" : "success";
         return (
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-            <span style={{ maxWidth: "110px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={val}>
-              {val}
-            </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
             {score !== undefined ? (
               <Badge variant={riskVariant} title={`${t("风险分")}: ${score}`}>
                 {score}
-              </Badge>
-            ) : null}
-            {regionMismatch ? (
-              <Badge variant="warning" title={t("实测出口地域与 GeoIP 不一致")}>
-                {t("实测")} {detectedRegion.toUpperCase()}
               </Badge>
             ) : null}
             {tags.slice(0, 2).map((tag) => (
@@ -596,6 +602,11 @@ export function NodesPage() {
                 {tag === "datacenter" ? t("机房") : tag === "residential" ? t("住宅") : tag === "proxy" ? t("代理") : tag}
               </Badge>
             ))}
+            {regionMismatch ? (
+              <Badge variant="warning" title={t("实测出口地域与 GeoIP 不一致")}>
+                {t("实测")} {detectedRegion.toUpperCase()}
+              </Badge>
+            ) : null}
           </div>
         );
       },

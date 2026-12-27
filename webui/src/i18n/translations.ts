@@ -804,6 +804,7 @@ Note: Once enabled, requests without authentication information are rejected ins
   "最近扫描：{{time}}（新测 {{checked}}，自动拉黑 {{blocked}}）":
     "Last scan: {{time}} (checked {{checked}}, auto-blocked {{blocked}})",
   "风险分": "Score",
+  "IP 风险": "IP Risk",
   "实测地域": "Detected Region",
   "国家/地区": "Region",
   "属性": "Attributes",
