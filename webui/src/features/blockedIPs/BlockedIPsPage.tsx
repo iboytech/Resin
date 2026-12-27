@@ -101,13 +101,13 @@ export function BlockedIPsPage() {
   const riskConfigQuery = useQuery({
     queryKey: ["risk-check-config"],
     queryFn: () => getRiskCheckConfig(),
-    refetchInterval: 10_000,
+    refetchInterval: (query) => (query.state.data?.status?.running ? 3_000 : 10_000),
   });
 
   const riskResultsQuery = useQuery({
     queryKey: ["risk-check-results", riskHighOnly],
     queryFn: () => listRiskCheckResults(riskHighOnly),
-    refetchInterval: 15_000,
+    refetchInterval: () => (riskConfigQuery.data?.status?.running ? 5_000 : 15_000),
   });
 
   const platformsQuery = useQuery({
@@ -935,6 +935,46 @@ export function BlockedIPsPage() {
             </Button>
           </div>
         </form>
+
+        {riskStatus?.running && riskStatus.current_total > 0 ? (() => {
+          const pct = Math.min(100, Math.round((riskStatus.current_done / riskStatus.current_total) * 100));
+          return (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, gap: 8, flexWrap: "wrap" }}>
+                <span className="muted">
+                  {t("正在扫描：{{done}} / {{total}}（{{pct}}%，剩余 {{remaining}} 个）", {
+                    done: riskStatus.current_done,
+                    total: riskStatus.current_total,
+                    pct,
+                    remaining: riskStatus.current_remaining,
+                  })}
+                </span>
+                {riskStatus.current_ip ? (
+                  <code style={{ fontSize: 12 }}>{riskStatus.current_ip}</code>
+                ) : null}
+              </div>
+              <div
+                style={{
+                  width: "100%",
+                  height: 6,
+                  borderRadius: 999,
+                  background: "var(--border-subtle, #e2e8f0)",
+                  overflow: "hidden",
+                }}
+              >
+                <div
+                  style={{
+                    width: `${pct}%`,
+                    height: "100%",
+                    borderRadius: 999,
+                    background: "var(--accent, #2563eb)",
+                    transition: "width 0.3s ease",
+                  }}
+                />
+              </div>
+            </div>
+          );
+        })() : null}
 
         {riskStatus ? (
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, fontSize: 13 }}>

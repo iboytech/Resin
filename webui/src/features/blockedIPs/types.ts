@@ -58,6 +58,10 @@ export type RiskCheckConfig = {
 
 export type RiskCheckStatus = {
   running: boolean;
+  current_total: number;
+  current_done: number;
+  current_remaining: number;
+  current_ip?: string;
   last_scan_at: string;
   last_scan_checked: number;
   last_scan_blocked: number;

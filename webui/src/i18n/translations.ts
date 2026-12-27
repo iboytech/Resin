@@ -804,6 +804,8 @@ Note: Once enabled, requests without authentication information are rejected ins
   "已缓存 {{cached}} 个 IP · 高风险 {{high}} 个": "Cached {{cached}} IPs · {{high}} high risk",
   "最近扫描：{{time}}（新测 {{checked}}，自动拉黑 {{blocked}}）":
     "Last scan: {{time}} (checked {{checked}}, auto-blocked {{blocked}})",
+  "正在扫描：{{done}} / {{total}}（{{pct}}%，剩余 {{remaining}} 个）":
+    "Scanning: {{done}} / {{total}} ({{pct}}%, {{remaining}} remaining)",
   "风险分": "Score",
   "IP 风险": "IP Risk",
   "实测地域": "Detected Region",

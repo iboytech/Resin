@@ -48,6 +48,9 @@ type Scanner struct {
 	mu              sync.RWMutex
 	cfg             Config
 	cache           map[string]Result
+	currentTotal    int
+	currentDone     int
+	currentIP       string
 	lastScanAt      time.Time
 	lastScanChecked int
 	lastScanBlocked int
@@ -179,14 +182,31 @@ func (s *Scanner) GetStatus() Status {
 	if !s.lastScanAt.IsZero() {
 		lastAt = s.lastScanAt.UTC().Format(time.RFC3339)
 	}
+	running := s.running.Load()
+	curTotal := 0
+	curDone := 0
+	curRemaining := 0
+	curIP := ""
+	if running {
+		curTotal = s.currentTotal
+		curDone = s.currentDone
+		if curTotal > curDone {
+			curRemaining = curTotal - curDone
+		}
+		curIP = s.currentIP
+	}
 	return Status{
-		Running:         s.running.Load(),
-		LastScanAt:      lastAt,
-		LastScanChecked: s.lastScanChecked,
-		LastScanBlocked: s.lastScanBlocked,
-		LastError:       s.lastError,
-		CachedCount:     len(s.cache),
-		HighRiskCount:   highRisk,
+		Running:          running,
+		CurrentTotal:     curTotal,
+		CurrentDone:      curDone,
+		CurrentRemaining: curRemaining,
+		CurrentIP:        curIP,
+		LastScanAt:       lastAt,
+		LastScanChecked:  s.lastScanChecked,
+		LastScanBlocked:  s.lastScanBlocked,
+		LastError:        s.lastError,
+		CachedCount:      len(s.cache),
+		HighRiskCount:    highRisk,
 	}
 }
 
@@ -369,6 +389,19 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 		return Result{}, proxyErr
 	}
 
+	s.mu.Lock()
+	s.currentTotal = len(toCheck)
+	s.currentDone = 0
+	s.currentIP = ""
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.currentTotal = 0
+		s.currentDone = 0
+		s.currentIP = ""
+		s.mu.Unlock()
+	}()
+
 	for i, ipStr := range toCheck {
 		select {
 		case <-ctx.Done():
@@ -393,10 +426,17 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 			}
 		}
 
+		s.mu.Lock()
+		s.currentIP = ipStr
+		s.mu.Unlock()
+
 		res, err := checkIP(ipStr)
 		if err != nil {
 			lastErr = err.Error()
 			log.Printf("[risk-check] %s (%s) failed: %v", ipStr, cfg.Provider, err)
+			s.mu.Lock()
+			s.currentDone++
+			s.mu.Unlock()
 			continue
 		}
 		checked++
@@ -413,6 +453,7 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 
 		s.mu.Lock()
 		s.cache[ipStr] = res
+		s.currentDone++
 		s.mu.Unlock()
 
 		// Periodically flush cache so progress survives restarts mid-scan.

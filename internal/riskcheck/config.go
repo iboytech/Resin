@@ -117,13 +117,17 @@ func NormalizeTags(ipType string, isProxy bool) []string {
 
 // Status summarizes the scanner's live state.
 type Status struct {
-	Running         bool   `json:"running"`
-	LastScanAt      string `json:"last_scan_at"`
-	LastScanChecked int    `json:"last_scan_checked"`
-	LastScanBlocked int    `json:"last_scan_blocked"`
-	LastError       string `json:"last_error,omitempty"`
-	CachedCount     int    `json:"cached_count"`
-	HighRiskCount   int    `json:"high_risk_count"`
+	Running          bool   `json:"running"`
+	CurrentTotal     int    `json:"current_total"`
+	CurrentDone      int    `json:"current_done"`
+	CurrentRemaining int    `json:"current_remaining"`
+	CurrentIP        string `json:"current_ip,omitempty"`
+	LastScanAt       string `json:"last_scan_at"`
+	LastScanChecked  int    `json:"last_scan_checked"`
+	LastScanBlocked  int    `json:"last_scan_blocked"`
+	LastError        string `json:"last_error,omitempty"`
+	CachedCount      int    `json:"cached_count"`
+	HighRiskCount    int    `json:"high_risk_count"`
 }
 
 type jsonFileStore struct {
