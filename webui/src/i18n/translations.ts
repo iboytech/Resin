@@ -267,6 +267,8 @@ Note: Once enabled, requests without authentication information are rejected ins
   "健康节点数": "Healthy Nodes",
   "节点健康率": "Node Health Ratio",
   "已拉黑": "Blocked",
+  "地区已拉黑": "Region Blocked",
+  "命中全局黑名单，所有平台不可路由": "Matched global blacklist; excluded from all platforms",
   "吞吐趋势": "Throughput Trend",
   "连接峰值": "Connection Peaks",
   "入站连接": "Inbound Connections",

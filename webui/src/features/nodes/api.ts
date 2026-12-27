@@ -38,6 +38,8 @@ function normalizeNode(raw: ApiNodeSummary): NodeSummary {
     circuit_open_since: raw.circuit_open_since || "",
     egress_ip: raw.egress_ip || "",
     region: raw.region || "",
+    globally_blocked: raw.globally_blocked === true,
+    blocked_reason: raw.blocked_reason || "",
     last_egress_update: raw.last_egress_update || "",
     last_latency_probe_attempt: raw.last_latency_probe_attempt || "",
     last_authority_latency_probe_attempt: raw.last_authority_latency_probe_attempt || "",

@@ -649,11 +649,30 @@ export function NodesPage() {
       cell: (info) => {
         const node = info.row.original;
         const status = getNodeDisplayStatus(node);
-        if (status === "disabled") return <Badge variant="neutral">{t("禁用")}</Badge>;
-        if (status === "error") return <Badge variant="danger">{t("错误")}</Badge>;
-        if (status === "pending_test") return <Badge variant="muted">{t("待测")}</Badge>;
-        if (status === "circuit_open") return <Badge variant="warning">{t("熔断")}</Badge>;
-        return <Badge variant="success">{t("健康")}</Badge>;
+        const statusBadge =
+          status === "disabled" ? (
+            <Badge variant="neutral">{t("禁用")}</Badge>
+          ) : status === "error" ? (
+            <Badge variant="danger">{t("错误")}</Badge>
+          ) : status === "pending_test" ? (
+            <Badge variant="muted">{t("待测")}</Badge>
+          ) : status === "circuit_open" ? (
+            <Badge variant="warning">{t("熔断")}</Badge>
+          ) : (
+            <Badge variant="success">{t("健康")}</Badge>
+          );
+        if (!node.globally_blocked) {
+          return statusBadge;
+        }
+        const blockLabel = node.blocked_reason === "region" ? t("地区已拉黑") : t("已拉黑");
+        return (
+          <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+            {statusBadge}
+            <Badge variant="danger" title={t("命中全局黑名单，所有平台不可路由")}>
+              {blockLabel}
+            </Badge>
+          </div>
+        );
       },
     }),
     col.accessor("created_at", {

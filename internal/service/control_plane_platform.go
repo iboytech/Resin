@@ -603,6 +603,8 @@ type NodeSummary struct {
 	FailureCount                     int       `json:"failure_count"`
 	EgressIP                         string    `json:"egress_ip,omitempty"`
 	Region                           string    `json:"region,omitempty"`
+	GloballyBlocked                  bool      `json:"globally_blocked"`
+	BlockedReason                    string    `json:"blocked_reason,omitempty"`
 	IPRiskScore                      *int      `json:"ip_risk_score,omitempty"`
 	IPRiskLevel                      string    `json:"ip_risk_level,omitempty"`
 	IPRiskRegion                     string    `json:"ip_risk_region,omitempty"`
@@ -668,6 +670,18 @@ func (s *ControlPlaneService) nodeEntryToSummary(h node.Hash, entry *node.NodeEn
 		ns.Region = entry.GetRegion(nil)
 		if s.GeoIP != nil {
 			ns.Region = entry.GetRegion(s.GeoIP.Lookup)
+		}
+		ipBlocked := platform.IsEgressIPBlocked(egressIP)
+		regionBlocked := platform.HasBlockedRegions() && platform.IsRegionBlocked(ns.Region)
+		if ipBlocked || regionBlocked {
+			ns.GloballyBlocked = true
+			if ipBlocked && regionBlocked {
+				ns.BlockedReason = "ip,region"
+			} else if ipBlocked {
+				ns.BlockedReason = "ip"
+			} else {
+				ns.BlockedReason = "region"
+			}
 		}
 		if s != nil && s.RiskScanner != nil {
 			if risk, ok := s.RiskScanner.Lookup(egressIP.Unmap().String()); ok {
