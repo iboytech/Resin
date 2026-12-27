@@ -71,7 +71,7 @@ const FIELD_LABELS: Record<keyof RuntimeConfig, string> = {
   latency_decay_window: "历史延迟衰减窗口",
   cache_flush_interval: "缓存异步刷盘间隔",
   cache_flush_dirty_threshold: "缓存刷盘脏阈值",
-  proxy_preview_port: "正向代理接入端口",
+  proxy_preview_port: "接入端口",
 };
 
 const ALLOCATION_POLICY_LABELS: Record<string, string> = {
@@ -200,9 +200,9 @@ function parseForm(form: RuntimeConfigForm): RuntimeConfig {
     cache_flush_interval: parseDurationField("缓存异步刷盘间隔", form.cache_flush_interval),
     cache_flush_dirty_threshold: parseNonNegativeInt("缓存刷盘脏阈值", form.cache_flush_dirty_threshold),
     proxy_preview_port: (() => {
-      const port = parseNonNegativeInt("正向代理接入端口", form.proxy_preview_port);
+      const port = parseNonNegativeInt("接入端口", form.proxy_preview_port);
       if (port > 65535) {
-        throw new Error(i18next.t("正向代理接入端口必须在 0 到 65535 之间"));
+        throw new Error(i18next.t("接入端口必须在 0 到 65535 之间"));
       }
       return port;
     })(),
@@ -707,7 +707,7 @@ export function SystemConfigPage() {
                   <div className="field-group field-span-2">
                     <div style={{ display: "flex", alignItems: "center" }}>
                       <label className="field-label" htmlFor="sys-proxy-preview-port" style={{ margin: 0 }}>
-                        {t("正向代理接入端口")}
+                        {t("接入端口")}
                       </label>
                       {renderRestoreButton("proxy_preview_port")}
                     </div>
