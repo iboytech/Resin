@@ -266,7 +266,7 @@ Note: Once enabled, requests without authentication information are rejected ins
   "节点总数": "Total Nodes",
   "健康节点数": "Healthy Nodes",
   "节点健康率": "Node Health Ratio",
-  "已排除": "Excluded",
+  "已拉黑": "Blocked",
   "吞吐趋势": "Throughput Trend",
   "连接峰值": "Connection Peaks",
   "入站连接": "Inbound Connections",

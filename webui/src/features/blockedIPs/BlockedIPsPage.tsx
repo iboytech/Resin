@@ -73,6 +73,11 @@ export function BlockedIPsPage() {
   const [regionDirty, setRegionDirty] = useState(false);
 
   const [riskForm, setRiskForm] = useState<RiskCheckConfig>(DEFAULT_RISK_CONFIG);
+  const [riskNumDraft, setRiskNumDraft] = useState({
+    threshold: String(DEFAULT_RISK_CONFIG.threshold),
+    scan_interval_minutes: String(DEFAULT_RISK_CONFIG.scan_interval_minutes),
+    max_cache_entries: String(DEFAULT_RISK_CONFIG.max_cache_entries),
+  });
   const [riskDirty, setRiskDirty] = useState(false);
   const [riskHighOnly, setRiskHighOnly] = useState(true);
 
@@ -154,7 +159,13 @@ export function BlockedIPsPage() {
 
   useEffect(() => {
     if (!riskDirty && riskConfigQuery.data?.config) {
-      setRiskForm(riskConfigQuery.data.config);
+      const cfg = riskConfigQuery.data.config;
+      setRiskForm(cfg);
+      setRiskNumDraft({
+        threshold: String(cfg.threshold),
+        scan_interval_minutes: String(cfg.scan_interval_minutes),
+        max_cache_entries: String(cfg.max_cache_entries),
+      });
     }
   }, [riskConfigQuery.data, riskDirty]);
 
@@ -169,10 +180,25 @@ export function BlockedIPsPage() {
   }, [queryClient]);
 
   const saveRiskMutation = useMutation({
-    mutationFn: async () => updateRiskCheckConfig(riskForm),
+    mutationFn: async () => {
+      const parsedThreshold = Number.parseInt(riskNumDraft.threshold.trim(), 10);
+      const parsedInterval = Number.parseInt(riskNumDraft.scan_interval_minutes.trim(), 10);
+      const parsedMaxCache = Number.parseInt(riskNumDraft.max_cache_entries.trim(), 10);
+      return updateRiskCheckConfig({
+        ...riskForm,
+        threshold: Number.isFinite(parsedThreshold) && parsedThreshold >= 1 ? Math.min(100, parsedThreshold) : 75,
+        scan_interval_minutes: Number.isFinite(parsedInterval) && parsedInterval >= 5 ? parsedInterval : 30,
+        max_cache_entries: Number.isFinite(parsedMaxCache) && parsedMaxCache >= 0 ? parsedMaxCache : 0,
+      });
+    },
     onSuccess: async (resp) => {
       setRiskDirty(false);
       setRiskForm(resp.config);
+      setRiskNumDraft({
+        threshold: String(resp.config.threshold),
+        scan_interval_minutes: String(resp.config.scan_interval_minutes),
+        max_cache_entries: String(resp.config.max_cache_entries),
+      });
       await invalidateAll();
       showToast("success", t("风险扫描配置已保存"));
     },
@@ -779,10 +805,10 @@ export function BlockedIPsPage() {
               type="number"
               min={1}
               max={100}
-              value={riskForm.threshold}
+              value={riskNumDraft.threshold}
               onChange={(e) => {
                 setRiskDirty(true);
-                setRiskForm((prev) => ({ ...prev, threshold: Number(e.target.value) || 75 }));
+                setRiskNumDraft((prev) => ({ ...prev, threshold: e.target.value }));
               }}
             />
           </div>
@@ -796,10 +822,10 @@ export function BlockedIPsPage() {
               type="number"
               min={5}
               max={1440}
-              value={riskForm.scan_interval_minutes}
+              value={riskNumDraft.scan_interval_minutes}
               onChange={(e) => {
                 setRiskDirty(true);
-                setRiskForm((prev) => ({ ...prev, scan_interval_minutes: Number(e.target.value) || 30 }));
+                setRiskNumDraft((prev) => ({ ...prev, scan_interval_minutes: e.target.value }));
               }}
             />
           </div>
@@ -812,11 +838,10 @@ export function BlockedIPsPage() {
               id="risk-max-cache"
               type="number"
               min={0}
-              value={riskForm.max_cache_entries}
+              value={riskNumDraft.max_cache_entries}
               onChange={(e) => {
                 setRiskDirty(true);
-                const val = Number(e.target.value);
-                setRiskForm((prev) => ({ ...prev, max_cache_entries: Number.isFinite(val) && val >= 0 ? val : 0 }));
+                setRiskNumDraft((prev) => ({ ...prev, max_cache_entries: e.target.value }));
               }}
             />
           </div>
