@@ -75,6 +75,8 @@ export type RiskCheckResult = {
   provider: string;
   is_proxy: boolean;
   ip_type?: string;
+  country_code?: string;
+  tags?: string[];
   auto_blocked: boolean;
   checked_at: string;
 };

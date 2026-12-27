@@ -799,6 +799,9 @@ Note: Once enabled, requests without authentication information are rejected ins
   "最近扫描：{{time}}（新测 {{checked}}，自动拉黑 {{blocked}}）":
     "Last scan: {{time}} (checked {{checked}}, auto-blocked {{blocked}})",
   "风险分": "Score",
+  "实测地域": "Detected Region",
+  "实测": "Actual",
+  "实测出口地域与 GeoIP 不一致": "Detected exit region differs from GeoIP",
   "机房": "DC",
   "住宅": "Resi",
   "数据源": "Provider",

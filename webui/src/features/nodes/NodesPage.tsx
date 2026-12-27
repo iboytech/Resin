@@ -571,6 +571,9 @@ export function NodesPage() {
         const row = info.row.original;
         const score = row.ip_risk_score;
         const tags = row.ip_risk_tags ?? [];
+        const detectedRegion = (row.ip_risk_region || "").trim().toLowerCase();
+        const nodeRegion = (row.region || "").trim().toLowerCase();
+        const regionMismatch = Boolean(detectedRegion) && detectedRegion !== nodeRegion;
         const riskVariant =
           score === undefined ? "neutral" : score >= 75 ? "danger" : score >= 50 ? "warning" : "success";
         return (
@@ -581,6 +584,11 @@ export function NodesPage() {
             {score !== undefined ? (
               <Badge variant={riskVariant} title={`${t("风险分")}: ${score}`}>
                 {score}
+              </Badge>
+            ) : null}
+            {regionMismatch ? (
+              <Badge variant="warning" title={t("实测出口地域与 GeoIP 不一致")}>
+                {t("实测")} {detectedRegion.toUpperCase()}
               </Badge>
             ) : null}
             {tags.slice(0, 2).map((tag) => (

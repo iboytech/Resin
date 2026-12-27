@@ -82,6 +82,7 @@ type Result struct {
 	Provider    string   `json:"provider"`
 	IsProxy     bool     `json:"is_proxy"`
 	IPType      string   `json:"ip_type,omitempty"`
+	CountryCode string   `json:"country_code,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
 	AutoBlocked bool     `json:"auto_blocked"`
 	CheckedAt   string   `json:"checked_at"`

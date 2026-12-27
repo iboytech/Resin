@@ -145,6 +145,7 @@ func (p *proxyCheckProvider) Check(ctx context.Context, client *http.Client, ip,
 	q := url.Values{}
 	q.Set("vpn", "1")
 	q.Set("risk", "1")
+	q.Set("asn", "1")
 	if apiKey != "" {
 		q.Set("key", apiKey)
 	}
@@ -189,9 +190,10 @@ func (p *proxyCheckProvider) Check(ctx context.Context, client *http.Client, ip,
 		return Result{}, fmt.Errorf("proxycheck missing ip entry for %s", ip)
 	}
 	var entry struct {
-		Proxy string `json:"proxy"`
-		Type  string `json:"type"`
-		Risk  int    `json:"risk"`
+		Proxy   string `json:"proxy"`
+		Type    string `json:"type"`
+		Risk    int    `json:"risk"`
+		ISOCode string `json:"isocode"`
 	}
 	if err := json.Unmarshal(entryRaw, &entry); err != nil {
 		return Result{}, fmt.Errorf("proxycheck entry decode: %w", err)
@@ -200,14 +202,15 @@ func (p *proxyCheckProvider) Check(ctx context.Context, client *http.Client, ip,
 	isProxy := strings.EqualFold(entry.Proxy, "yes")
 	ipType := strings.TrimSpace(entry.Type)
 	return Result{
-		IP:        ip,
-		Score:     entry.Risk,
-		RiskLevel: scoreToLevel(entry.Risk),
-		Provider:  ProviderProxyCheck,
-		IsProxy:   isProxy,
-		IPType:    ipType,
-		Tags:      NormalizeTags(ipType, isProxy),
-		CheckedAt: time.Now().UTC().Format(time.RFC3339),
+		IP:          ip,
+		Score:       entry.Risk,
+		RiskLevel:   scoreToLevel(entry.Risk),
+		Provider:    ProviderProxyCheck,
+		IsProxy:     isProxy,
+		IPType:      ipType,
+		CountryCode: strings.ToLower(strings.TrimSpace(entry.ISOCode)),
+		Tags:        NormalizeTags(ipType, isProxy),
+		CheckedAt:   time.Now().UTC().Format(time.RFC3339),
 	}, nil
 }
 
@@ -358,6 +361,7 @@ func (p *abuseIPDBProvider) Check(ctx context.Context, client *http.Client, ip, 
 		Data struct {
 			AbuseConfidenceScore int    `json:"abuseConfidenceScore"`
 			UsageType            string `json:"usageType"`
+			CountryCode          string `json:"countryCode"`
 			IsTor                bool   `json:"isTor"`
 		} `json:"data"`
 	}
@@ -368,13 +372,14 @@ func (p *abuseIPDBProvider) Check(ctx context.Context, client *http.Client, ip, 
 	isProxy := payload.Data.IsTor || score >= 50
 	ipType := strings.TrimSpace(payload.Data.UsageType)
 	return Result{
-		IP:        ip,
-		Score:     score,
-		RiskLevel: scoreToLevel(score),
-		Provider:  ProviderAbuseIPDB,
-		IsProxy:   isProxy,
-		IPType:    ipType,
-		Tags:      NormalizeTags(ipType, isProxy),
-		CheckedAt: time.Now().UTC().Format(time.RFC3339),
+		IP:          ip,
+		Score:       score,
+		RiskLevel:   scoreToLevel(score),
+		Provider:    ProviderAbuseIPDB,
+		IsProxy:     isProxy,
+		IPType:      ipType,
+		CountryCode: strings.ToLower(strings.TrimSpace(payload.Data.CountryCode)),
+		Tags:        NormalizeTags(ipType, isProxy),
+		CheckedAt:   time.Now().UTC().Format(time.RFC3339),
 	}, nil
 }

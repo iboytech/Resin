@@ -371,6 +371,13 @@ export function BlockedIPsPage() {
           </Badge>
         ),
       }),
+      columnHelper.accessor("country_code", {
+        header: () => t("实测地域"),
+        cell: (info) => {
+          const code = info.getValue();
+          return code ? <span>{formatRegionLabel(code)}</span> : <span className="muted">-</span>;
+        },
+      }),
       columnHelper.accessor("provider", {
         header: () => t("数据源"),
         cell: (info) => <span className="muted">{info.getValue()}</span>,
