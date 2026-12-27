@@ -136,6 +136,16 @@ export type OpenASNStatus = {
   last_error?: string;
 };
 
+export type ResidentialASNStatus = {
+  loaded: boolean;
+  country_count: number;
+  asn_count: number;
+  source: string;
+  refreshed_at: string;
+  next_scheduled_update: string;
+  last_error?: string;
+};
+
 export type ResidentialConfig = {
   enabled: boolean;
   suffix: string;

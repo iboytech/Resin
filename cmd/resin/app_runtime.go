@@ -418,6 +418,7 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 	platform.InitResidentialConfig(a.envCfg.StateDir)
 	riskcheck.InitOpenASN(a.envCfg.CacheDir)
 	riskcheck.InitBlocklists(a.envCfg.CacheDir)
+	riskcheck.InitResidentialASN(a.envCfg.CacheDir)
 	riskScanner := riskcheck.NewScanner(a.envCfg.StateDir, riskcheck.Hooks{
 		CollectEgressIPs: func() []netip.Addr {
 			var ips []netip.Addr

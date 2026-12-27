@@ -13,6 +13,7 @@ import type {
   RiskCheckResultsResponse,
   BlocklistsStatus,
   OpenASNStatus,
+  ResidentialASNStatus,
   ResidentialConfig,
   ResidentialPlatformsResponse,
 } from "./types";
@@ -184,6 +185,16 @@ export async function getOpenASNStatus(): Promise<OpenASNStatus> {
 
 export async function refreshOpenASNNow(): Promise<OpenASNStatus> {
   return apiRequest<OpenASNStatus>(`${riskCheckBasePath}/openasn/actions/update-now`, {
+    method: "POST",
+  });
+}
+
+export async function getResidentialASNStatus(): Promise<ResidentialASNStatus> {
+  return apiRequest<ResidentialASNStatus>(`${riskCheckBasePath}/residential-asn/status`);
+}
+
+export async function refreshResidentialASNNow(): Promise<ResidentialASNStatus> {
+  return apiRequest<ResidentialASNStatus>(`${riskCheckBasePath}/residential-asn/actions/update-now`, {
     method: "POST",
   });
 }

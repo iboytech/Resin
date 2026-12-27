@@ -654,6 +654,21 @@ func (s *ControlPlaneService) RefreshOpenASNNow(ctx context.Context) (riskcheck.
 	return status, nil
 }
 
+// GetResidentialASNStatus returns the curated residential ASN whitelist status.
+func (s *ControlPlaneService) GetResidentialASNStatus() riskcheck.ResidentialASNStatus {
+	return riskcheck.GetResidentialASNStatus()
+}
+
+// RefreshResidentialASNNow downloads and merges the latest upstream residential ASN dataset.
+func (s *ControlPlaneService) RefreshResidentialASNNow(ctx context.Context) (riskcheck.ResidentialASNStatus, error) {
+	status, err := riskcheck.RefreshResidentialASNNow(ctx)
+	if err != nil {
+		return status, internal("refresh residential asn", err)
+	}
+	_, _ = s.SyncResidentialPlatforms()
+	return status, nil
+}
+
 // ListRiskCheckResults returns cached risk scan entries, enriching country codes, OpenASN tags, and subscriptions.
 func (s *ControlPlaneService) ListRiskCheckResults(highOnly bool) ([]riskcheck.Result, error) {
 	if s == nil || s.RiskScanner == nil {

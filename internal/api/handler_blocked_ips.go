@@ -393,6 +393,25 @@ func HandleRefreshOpenASNNow(cp *service.ControlPlaneService) http.HandlerFunc {
 	}
 }
 
+// HandleGetResidentialASNStatus handles GET /api/v1/risk-check/residential-asn/status.
+func HandleGetResidentialASNStatus(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		WriteJSON(w, http.StatusOK, cp.GetResidentialASNStatus())
+	}
+}
+
+// HandleRefreshResidentialASNNow handles POST /api/v1/risk-check/residential-asn/actions/update-now.
+func HandleRefreshResidentialASNNow(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		status, err := cp.RefreshResidentialASNNow(r.Context())
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, status)
+	}
+}
+
 // HandleListRiskCheckResults handles GET /api/v1/risk-check/results.
 func HandleListRiskCheckResults(cp *service.ControlPlaneService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
