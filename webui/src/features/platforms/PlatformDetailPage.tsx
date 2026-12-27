@@ -670,7 +670,7 @@ export function PlatformDetailPage() {
                     </label>
                     <div className="subscription-switch-item">
                       <label className="subscription-switch-label" htmlFor="detail-edit-bypass-ip-blacklist">
-                        <span>{t("忽略全局风险 IP 黑名单")}</span>
+                        <span>{t("跳过风险 IP 过滤")}</span>
                         <span
                           className="subscription-info-icon"
                           title={t("默认关闭（遵循全局风险 IP 黑名单）。开启后平台优先级最高，忽略全局出口 IP 黑名单与高风险拉黑，适合节点稀缺的小众国家。")}
@@ -690,7 +690,7 @@ export function PlatformDetailPage() {
                     </label>
                     <div className="subscription-switch-item">
                       <label className="subscription-switch-label" htmlFor="detail-edit-dial-retry">
-                        <span>{t("建连失败自动换节点重试")}</span>
+                        <span>{t("连接失败自动换节点")}</span>
                         <span
                           className="subscription-info-icon"
                           title={t("默认开启。无账号随机/轮询请求遇到上游节点瞬时建连失败时，自动切换下一个健康节点重试（最多 2 次）；带账号粘性会话不受影响。")}
