@@ -36,10 +36,10 @@ const navItems: NavItem[] = [
   { label: "节点池", path: "/nodes", icon: Network },
   { label: "接入点", path: "/endpoints", icon: Cable },
   { label: "请求头规则", path: "/rules", icon: Regex },
+  { label: "黑名单配置", path: "/blocked-ips", icon: ShieldBan },
   { label: "请求日志", path: "/request-logs", icon: Logs },
   { label: "资源", path: "/resources", icon: Database },
   { label: "系统配置", path: "/system-config", icon: Settings },
-  { label: "黑名单配置", path: "/blocked-ips", icon: ShieldBan },
 ];
 
 type SystemInfoResponse = {
