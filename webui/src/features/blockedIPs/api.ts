@@ -137,6 +137,13 @@ export async function triggerRiskCheckScan(): Promise<{ started: boolean }> {
   });
 }
 
+export async function checkRiskIPNow(ip: string): Promise<RiskCheckResult> {
+  return apiRequest<RiskCheckResult>(`${riskCheckBasePath}/actions/check-ip`, {
+    method: "POST",
+    body: { ip },
+  });
+}
+
 export async function listRiskCheckResults(highOnly = true): Promise<RiskCheckResult[]> {
   const query = highOnly ? "?high_only=true" : "";
   const data = await apiRequest<RiskCheckResultsResponse>(`${riskCheckBasePath}/results${query}`);

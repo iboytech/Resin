@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"net/netip"
 	"sort"
 	"strings"
@@ -569,6 +570,18 @@ func (s *ControlPlaneService) TriggerRiskCheckScan() (bool, error) {
 		return false, notFound("risk scanner not initialized")
 	}
 	return s.RiskScanner.TriggerScan(), nil
+}
+
+// CheckRiskIPNow performs an on-demand risk lookup for a single IP.
+func (s *ControlPlaneService) CheckRiskIPNow(ctx context.Context, ip string) (riskcheck.Result, error) {
+	if s == nil || s.RiskScanner == nil {
+		return riskcheck.Result{}, notFound("risk scanner not initialized")
+	}
+	res, err := s.RiskScanner.CheckIPNow(ctx, ip)
+	if err != nil {
+		return riskcheck.Result{}, invalidArg(err.Error())
+	}
+	return res, nil
 }
 
 // ListRiskCheckResults returns cached risk scan entries, filling missing country codes from local GeoIP.

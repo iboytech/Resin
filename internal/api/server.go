@@ -147,6 +147,7 @@ func NewServerWithAddress(
 		authed.Handle("GET /api/v1/risk-check/config", HandleGetRiskCheckConfig(cp))
 		authed.Handle("PUT /api/v1/risk-check/config", HandleUpdateRiskCheckConfig(cp))
 		authed.Handle("POST /api/v1/risk-check/actions/scan-now", HandleTriggerRiskCheckScan(cp))
+		authed.Handle("POST /api/v1/risk-check/actions/check-ip", HandleCheckRiskIPNow(cp))
 		authed.Handle("GET /api/v1/risk-check/results", HandleListRiskCheckResults(cp))
 	}
 

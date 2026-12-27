@@ -3,6 +3,7 @@ package riskcheck
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/netip"
@@ -514,4 +515,60 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 	if checked > 0 || blockedCount > 0 {
 		persistCache()
 	}
+}
+
+// CheckIPNow performs an immediate on-demand risk check for a single IP using the
+// active provider (with proxy-pool fallback on rate limits), updates cache, and
+// applies auto-block if enabled and not whitelisted.
+func (s *Scanner) CheckIPNow(ctx context.Context, rawIP string) (Result, error) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(rawIP))
+	if err != nil {
+		return Result{}, fmt.Errorf("invalid ip %q: %w", rawIP, err)
+	}
+	ipStr := addr.Unmap().String()
+	cfg := s.GetConfig()
+
+	res, err := s.client.Check(ctx, ipStr, cfg.Provider, cfg.APIKey)
+	if err != nil && cfg.ProxyOnRateLimit && s.hooks.NewProxyHTTPClient != nil && isRateLimitOrBlockErr(err) {
+		var proxyErr error
+		for attempt := 0; attempt < 3; attempt++ {
+			proxyClient, cleanup, pErr := s.hooks.NewProxyHTTPClient(cfg.ProxyPlatformID)
+			if pErr != nil {
+				proxyErr = pErr
+				break
+			}
+			r, cErr := s.client.CheckWithClient(ctx, proxyClient, ipStr, cfg.Provider, cfg.APIKey)
+			if cleanup != nil {
+				cleanup()
+			}
+			if cErr == nil {
+				res = r
+				err = nil
+				break
+			}
+			proxyErr = cErr
+		}
+		if err != nil && proxyErr != nil {
+			err = proxyErr
+		}
+	}
+	if err != nil {
+		return Result{}, err
+	}
+
+	if !platform.IsEgressIPAllowed(addr.Unmap()) && cfg.AutoBlock && res.Score >= cfg.Threshold && s.hooks.BlockIPs != nil {
+		if _, blockErr := s.hooks.BlockIPs([]string{ipStr}, cfg.EvictLeases); blockErr == nil {
+			res.AutoBlocked = true
+		}
+	}
+
+	s.mu.Lock()
+	s.cache[ipStr] = res
+	snapshot := make(map[string]Result, len(s.cache))
+	for k, v := range s.cache {
+		snapshot[k] = v
+	}
+	s.mu.Unlock()
+	_ = s.store.writeJSON(s.cachePath, snapshot)
+	return res, nil
 }

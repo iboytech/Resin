@@ -299,6 +299,25 @@ func HandleTriggerRiskCheckScan(cp *service.ControlPlaneService) http.HandlerFun
 	}
 }
 
+// HandleCheckRiskIPNow handles POST /api/v1/risk-check/actions/check-ip.
+func HandleCheckRiskIPNow(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			IP string `json:"ip"`
+		}
+		if err := DecodeBody(r, &body); err != nil {
+			writeDecodeBodyError(w, err)
+			return
+		}
+		res, err := cp.CheckRiskIPNow(r.Context(), body.IP)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	}
+}
+
 // HandleListRiskCheckResults handles GET /api/v1/risk-check/results.
 func HandleListRiskCheckResults(cp *service.ControlPlaneService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

@@ -19,7 +19,7 @@ import { readPageSize, savePageSize } from "../../lib/page-size";
 import { formatDateTime, formatRelativeTime } from "../../lib/time";
 import { listPlatforms, setPlatformFixedEgressIP } from "../platforms/api";
 import type { Platform } from "../platforms/types";
-import { addAllowedIPs, addBlockedIPs, getRiskCheckConfig } from "../blockedIPs/api";
+import { addAllowedIPs, addBlockedIPs, checkRiskIPNow, getRiskCheckConfig } from "../blockedIPs/api";
 import { listSubscriptions } from "../subscriptions/api";
 import { getNode, listNodes, probeEgress, probeLatency } from "./api";
 import type { NodeSummary } from "./types";
@@ -276,6 +276,7 @@ export function NodesPage() {
   const [pageSize, setPageSize] = useState<number>(() => readPageSize("nodes", PAGE_SIZE_OPTIONS, 200));
   const [selectedNodeHash, setSelectedNodeHash] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerPinPlatformId, setDrawerPinPlatformId] = useState("");
   const [pendingEgressHashes, setPendingEgressHashes] = useState<Set<string>>(() => new Set());
   const [pendingLatencyHashes, setPendingLatencyHashes] = useState<Set<string>>(() => new Set());
   const { toasts, showToast, dismissToast } = useToast();
@@ -352,13 +353,37 @@ export function NodesPage() {
 
   const quickPinMutation = useMutation({
     mutationFn: ({ platformId, ip }: { platformId: string; ip: string }) =>
-      setPlatformFixedEgressIP(platformId, ip, false, true),
+      setPlatformFixedEgressIP(platformId, ip, true, true),
     onSuccess: async (_resp, { ip }) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["platforms"] }),
         queryClient.invalidateQueries({ queryKey: ["platform-fixed-egress-ip"] }),
       ]);
       showToast("success", t("已将 {{ip}} 设为当前平台固定出口 IP", { ip }));
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
+
+  const checkRiskMutation = useMutation({
+    mutationFn: (ip: string) => checkRiskIPNow(ip),
+    onSuccess: async (res) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["nodes"] }),
+        queryClient.invalidateQueries({ queryKey: ["node", selectedNodeHash] }),
+        queryClient.invalidateQueries({ queryKey: ["risk-check-results"] }),
+        queryClient.invalidateQueries({ queryKey: ["risk-check-config"] }),
+        queryClient.invalidateQueries({ queryKey: ["blocked-ips"] }),
+      ]);
+      showToast(
+        res.score >= 75 ? "error" : "success",
+        t("{{ip}} 风险分：{{score}}（{{provider}}）", {
+          ip: res.ip,
+          score: res.score,
+          provider: res.provider,
+        }),
+      );
     },
     onError: (error) => {
       showToast("error", formatApiErrorMessage(error, t));
@@ -1134,6 +1159,34 @@ export function NodesPage() {
                     <span>{t("上次探测")}</span>
                     <p>{formatDateTime(detailNode.last_latency_probe_attempt || "")}</p>
                   </div>
+                  <div>
+                    <span>{t("IP 风险")}</span>
+                    <div>
+                      {(() => {
+                        const score = detailNode.ip_risk_score;
+                        const blacklists = detailNode.ip_risk_blacklists ?? [];
+                        const tags = detailNode.ip_risk_tags ?? [];
+                        if (score === undefined && blacklists.length === 0 && tags.length === 0) {
+                          return <p className="muted">{t("未检测")}</p>;
+                        }
+                        const variant =
+                          score === undefined ? "neutral" : score >= 75 ? "danger" : score >= 50 ? "warning" : "success";
+                        return (
+                          <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
+                            {score !== undefined ? <Badge variant={variant}>{score}</Badge> : null}
+                            {blacklists.map((bl) => (
+                              <Badge key={`dbl-${bl}`} variant="danger">{bl}</Badge>
+                            ))}
+                            {tags.map((tag) => (
+                              <Badge key={`dtag-${tag}`} variant="neutral">
+                                {tag === "datacenter" ? t("机房") : tag === "residential" ? t("住宅") : tag === "proxy" ? t("代理") : tag}
+                              </Badge>
+                            ))}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </div>
                 </div>
 
                 {detailNode.last_error ? (
@@ -1191,6 +1244,94 @@ export function NodesPage() {
                       {isProbePending(detailNode.node_hash, "latency") ? t("探测中...") : t("触发延迟探测")}
                     </Button>
                   </div>
+                  {detailNode.egress_ip ? (
+                    <>
+                      <div className="platform-op-item">
+                        <div className="platform-op-copy">
+                          <h5>{t("IP 风险检测")}</h5>
+                          <p className="platform-op-hint">
+                            {t("使用当前风险数据源立即检测 {{ip}} 的风险分与黑名单命中情况。", { ip: detailNode.egress_ip })}
+                          </p>
+                        </div>
+                        <Button
+                          variant="secondary"
+                          onClick={() => checkRiskMutation.mutate(detailNode.egress_ip!)}
+                          disabled={checkRiskMutation.isPending}
+                        >
+                          {checkRiskMutation.isPending ? t("检测中...") : t("立即检测风险")}
+                        </Button>
+                      </div>
+                      <div className="platform-op-item">
+                        <div className="platform-op-copy">
+                          <h5>{t("加入全局白名单")}</h5>
+                          <p className="platform-op-hint">
+                            {t("将 {{ip}} 加入全局白名单，绕过黑名单且风险扫描自动跳过。", { ip: detailNode.egress_ip })}
+                          </p>
+                        </div>
+                        <Button
+                          variant="secondary"
+                          onClick={() => quickAllowMutation.mutate(detailNode.egress_ip!)}
+                          disabled={quickAllowMutation.isPending || detailNode.globally_allowed}
+                        >
+                          {detailNode.globally_allowed ? t("已加白") : t("加入白名单")}
+                        </Button>
+                      </div>
+                      <div className="platform-op-item">
+                        <div className="platform-op-copy">
+                          <h5>{t("加入全局黑名单")}</h5>
+                          <p className="platform-op-hint">
+                            {t("将 {{ip}} 加入全局黑名单，立即从所有平台排除并释放已绑定租约。", { ip: detailNode.egress_ip })}
+                          </p>
+                        </div>
+                        <Button
+                          variant="danger"
+                          onClick={() => quickBlockMutation.mutate(detailNode.egress_ip!)}
+                          disabled={quickBlockMutation.isPending || detailNode.globally_blocked}
+                        >
+                          {detailNode.globally_blocked ? t("已拉黑") : t("加入黑名单")}
+                        </Button>
+                      </div>
+                      {platforms.length > 0 ? (() => {
+                        const effectivePlatformId =
+                          drawerPinPlatformId || activeFilters.platform_id || platforms[0]?.id || "";
+                        return (
+                          <div className="platform-op-item">
+                            <div className="platform-op-copy">
+                              <h5>{t("设为平台固定出口 IP")}</h5>
+                              <p className="platform-op-hint">
+                                {t("将 {{ip}} 设为所选平台的固定出口 IP，并自动释放该平台旧租约。", { ip: detailNode.egress_ip })}
+                              </p>
+                            </div>
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                              <Select
+                                style={{ minWidth: 150 }}
+                                value={effectivePlatformId}
+                                onChange={(e) => setDrawerPinPlatformId(e.target.value)}
+                              >
+                                {platforms.map((pf) => (
+                                  <option key={pf.id} value={pf.id}>
+                                    {pf.name}
+                                  </option>
+                                ))}
+                              </Select>
+                              <Button
+                                variant="secondary"
+                                disabled={!effectivePlatformId || quickPinMutation.isPending}
+                                onClick={() =>
+                                  quickPinMutation.mutate({
+                                    platformId: effectivePlatformId,
+                                    ip: detailNode.egress_ip!,
+                                  })
+                                }
+                              >
+                                {t("设为固定 IP")}
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })() : null}
+                    </>
+                  ) : null}
                 </div>
               </section>
             </div>

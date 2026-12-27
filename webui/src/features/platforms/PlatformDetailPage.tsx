@@ -77,7 +77,7 @@ export function PlatformDetailPage() {
   const [debouncedLeaseSearch, setDebouncedLeaseSearch] = useState("");
   const [fixedIPInput, setFixedIPInput] = useState("");
   const [fixedIPSearch, setFixedIPSearch] = useState("");
-  const [fixedIPFallback, setFixedIPFallback] = useState(false);
+  const [fixedIPFallback, setFixedIPFallback] = useState(true);
   const { toasts, showToast, dismissToast } = useToast();
   const queryClient = useQueryClient();
   const formatPlatformMutationError = (error: unknown) => {
@@ -111,7 +111,7 @@ export function PlatformDetailPage() {
 
   useEffect(() => {
     setFixedIPInput(currentFixedIP);
-    setFixedIPFallback(currentFixedFallback);
+    setFixedIPFallback(currentFixedIP ? currentFixedFallback : true);
   }, [currentFixedIP, currentFixedFallback, platformId]);
 
   const leaseQuery = useQuery({
