@@ -76,7 +76,7 @@ export function PlatformDetailPage() {
   const [leaseSearch, setLeaseSearch] = useState("");
   const [debouncedLeaseSearch, setDebouncedLeaseSearch] = useState("");
   const [fixedIPInput, setFixedIPInput] = useState("");
-  const [fixedIPFallback, setFixedIPFallback] = useState(true);
+  const [fixedIPFallback, setFixedIPFallback] = useState(false);
   const { toasts, showToast, dismissToast } = useToast();
   const queryClient = useQueryClient();
   const formatPlatformMutationError = (error: unknown) => {
@@ -104,7 +104,7 @@ export function PlatformDetailPage() {
     refetchInterval: 30_000,
   });
   const currentFixedIP = fixedIPQuery.data?.fixed_egress_ip ?? "";
-  const currentFixedFallback = currentFixedIP ? (fixedIPQuery.data?.fallback_on_failure ?? true) : true;
+  const currentFixedFallback = fixedIPQuery.data?.fallback_on_failure ?? false;
   const currentFixedFallbackActive = fixedIPQuery.data?.fallback_active ?? false;
   const candidateEgressIPs = fixedIPQuery.data?.available_egress_ips ?? [];
 
