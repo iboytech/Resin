@@ -599,7 +599,7 @@ export function SystemConfigPage() {
                       id="sys-latency-url"
                       rows={3}
                       value={form.latency_test_url}
-                      placeholder={"https://www.gstatic.com/generate_204\nhttps://cp.cloudflare.com/generate_204"}
+                      placeholder={"http://www.gstatic.com/generate_204\nhttp://cp.cloudflare.com/generate_204"}
                       onChange={(event) => setFormField("latency_test_url", event.target.value)}
                     />
                     <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>

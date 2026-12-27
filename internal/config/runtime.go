@@ -48,7 +48,7 @@ func NewDefaultRuntimeConfig() *RuntimeConfig {
 		MaxAuthorityLatencyTestInterval: Duration(3 * time.Hour),
 		MaxEgressTestInterval:           Duration(24 * time.Hour),
 
-		LatencyTestURL:     "https://www.gstatic.com/generate_204",
+		LatencyTestURL:     "http://www.gstatic.com/generate_204\nhttp://cp.cloudflare.com/generate_204\nhttp://connectivitycheck.gstatic.com/generate_204",
 		LatencyAuthorities: []string{"gstatic.com", "google.com", "cloudflare.com", "github.com"},
 
 		P2CLatencyWindow:   Duration(10 * time.Minute),

@@ -123,6 +123,7 @@ func HTTPGetViaOutbound(
 	req.Header.Set("User-Agent", userAgent)
 
 	var start atomic.Pointer[time.Time]
+	var httpStart atomic.Pointer[time.Time]
 	trace := &httptrace.ClientTrace{
 		GetConn: func(string) { relay.Store(nil) },
 		GotConn: func(conn httptrace.GotConnInfo) {
@@ -133,6 +134,19 @@ func HTTPGetViaOutbound(
 		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
 			if began := start.Load(); err == nil && began != nil {
 				latency.Store(int64(time.Since(*began)))
+			}
+		},
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				now := time.Now()
+				httpStart.Store(&now)
+			}
+		},
+		GotFirstResponseByte: func() {
+			if latency.Load() == 0 {
+				if began := httpStart.Load(); began != nil {
+					latency.Store(int64(time.Since(*began)))
+				}
 			}
 		},
 	}
