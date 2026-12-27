@@ -49,6 +49,8 @@ export type RiskCheckConfig = {
   threshold: number;
   auto_block: boolean;
   evict_leases: boolean;
+  proxy_on_rate_limit: boolean;
+  proxy_platform_id: string;
   scan_interval_minutes: number;
   cache_ttl_hours: number;
 };

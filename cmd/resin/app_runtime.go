@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -29,6 +31,7 @@ import (
 	"github.com/Resinat/Resin/internal/service"
 	"github.com/Resinat/Resin/internal/state"
 	"github.com/joho/godotenv"
+	M "github.com/sagernet/sing/common/metadata"
 )
 
 type resinApp struct {
@@ -420,6 +423,59 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 				return 0, err
 			}
 			return len(resp.Added), nil
+		},
+		NewProxyHTTPClient: func(platformID string) (*http.Client, func(), error) {
+			var candidates []*node.NodeEntry
+			addIfHealthy := func(entry *node.NodeEntry) {
+				if entry == nil || !entry.IsHealthy() || !entry.HasOutbound() {
+					return
+				}
+				if ip := entry.GetEgressIP(); ip.IsValid() && platform.IsEgressIPBlocked(ip) {
+					return
+				}
+				candidates = append(candidates, entry)
+			}
+
+			if platformID != "" {
+				plat, ok := a.topoRuntime.pool.GetPlatform(platformID)
+				if !ok || plat == nil {
+					return nil, nil, fmt.Errorf("proxy platform %q not found", platformID)
+				}
+				plat.View().Range(func(h node.Hash) bool {
+					if entry, exists := a.topoRuntime.pool.GetEntry(h); exists {
+						addIfHealthy(entry)
+					}
+					return true
+				})
+			} else {
+				a.topoRuntime.pool.Range(func(_ node.Hash, entry *node.NodeEntry) bool {
+					addIfHealthy(entry)
+					return true
+				})
+			}
+
+			if len(candidates) == 0 {
+				return nil, nil, fmt.Errorf("no healthy proxy nodes available for risk check")
+			}
+
+			chosen := candidates[rand.IntN(len(candidates))]
+			obPtr := chosen.Outbound.Load()
+			if obPtr == nil || *obPtr == nil {
+				return nil, nil, fmt.Errorf("selected proxy node outbound unavailable")
+			}
+			ob := *obPtr
+			transport := &http.Transport{
+				DialContext: func(dialCtx context.Context, network, addr string) (net.Conn, error) {
+					return ob.DialContext(dialCtx, network, M.ParseSocksaddr(addr))
+				},
+				DisableKeepAlives:   true,
+				TLSHandshakeTimeout: 10 * time.Second,
+			}
+			client := &http.Client{
+				Transport: transport,
+				Timeout:   15 * time.Second,
+			}
+			return client, transport.CloseIdleConnections, nil
 		},
 	})
 	cpService.RiskScanner = riskScanner

@@ -100,11 +100,20 @@ func NewProviderClient() *ProviderClient {
 }
 
 func (c *ProviderClient) Check(ctx context.Context, ip, providerID, apiKey string) (Result, error) {
+	return c.CheckWithClient(ctx, c.httpClient, ip, providerID, apiKey)
+}
+
+// CheckWithClient dispatches IP risk lookups using a caller-supplied http.Client
+// (e.g. routed through a Resin proxy node when direct requests hit rate limits).
+func (c *ProviderClient) CheckWithClient(ctx context.Context, client *http.Client, ip, providerID, apiKey string) (Result, error) {
 	p, ok := GetProvider(providerID)
 	if !ok {
 		return Result{}, fmt.Errorf("unknown risk provider %q", providerID)
 	}
-	return p.Check(ctx, c.httpClient, ip, apiKey)
+	if client == nil {
+		client = c.httpClient
+	}
+	return p.Check(ctx, client, ip, apiKey)
 }
 
 func scoreToLevel(score int) string {

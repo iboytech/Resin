@@ -24,6 +24,8 @@ type Config struct {
 	Threshold           int    `json:"threshold"`             // 0..100, default 75
 	AutoBlock           bool   `json:"auto_block"`            // true = auto add to blocked-ips.txt
 	EvictLeases         bool   `json:"evict_leases"`          // evict leases when auto-blocking
+	ProxyOnRateLimit    bool   `json:"proxy_on_rate_limit"`   // fall back to Resin proxy pool on rate limit
+	ProxyPlatformID     string `json:"proxy_platform_id"`     // optional platform ID for proxy pool rotation (empty = all healthy nodes)
 	ScanIntervalMinutes int    `json:"scan_interval_minutes"` // default 30
 	CacheTTLHours       int    `json:"cache_ttl_hours"`       // default 168 (7 days)
 }
@@ -37,6 +39,8 @@ func DefaultConfig() Config {
 		Threshold:           75,
 		AutoBlock:           true,
 		EvictLeases:         true,
+		ProxyOnRateLimit:    true,
+		ProxyPlatformID:     "",
 		ScanIntervalMinutes: 30,
 		CacheTTLHours:       168,
 	}
@@ -71,6 +75,7 @@ func (c Config) Normalize() (Config, error) {
 		c.CacheTTLHours = 720
 	}
 	c.APIKey = strings.TrimSpace(c.APIKey)
+	c.ProxyPlatformID = strings.TrimSpace(c.ProxyPlatformID)
 	return c, nil
 }
 

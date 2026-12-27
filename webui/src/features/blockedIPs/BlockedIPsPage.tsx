@@ -17,6 +17,7 @@ import { useI18n } from "../../i18n";
 import { formatApiErrorMessage } from "../../lib/error-message";
 import { formatRelativeTime } from "../../lib/time";
 import { getAllRegions, getRegionName } from "../nodes/regions";
+import { listPlatforms } from "../platforms/api";
 import {
   addBlockedIPs,
   clearBlockedIPs,
@@ -44,6 +45,8 @@ const DEFAULT_RISK_CONFIG: RiskCheckConfig = {
   threshold: 75,
   auto_block: true,
   evict_leases: true,
+  proxy_on_rate_limit: true,
+  proxy_platform_id: "",
   scan_interval_minutes: 30,
   cache_ttl_hours: 168,
 };
@@ -105,6 +108,13 @@ export function BlockedIPsPage() {
     queryFn: () => listRiskCheckResults(riskHighOnly),
     refetchInterval: 15_000,
   });
+
+  const platformsQuery = useQuery({
+    queryKey: ["platforms", "risk-check-proxy-options"],
+    queryFn: () => listPlatforms({ limit: 200, offset: 0 }),
+    staleTime: 60_000,
+  });
+  const availablePlatforms = platformsQuery.data?.items ?? [];
 
   const items = listQuery.data ?? EMPTY_ITEMS;
   const serverRegions = regionsQuery.data ?? EMPTY_REGIONS;
@@ -858,6 +868,48 @@ export function BlockedIPsPage() {
               />
             </div>
           </div>
+
+          <div className="field-group">
+            <div className="subscription-switch-item">
+              <label className="subscription-switch-label" htmlFor="risk-proxy-on-limit">
+                <span>{t("限流时走代理池换 IP")}</span>
+              </label>
+              <Switch
+                id="risk-proxy-on-limit"
+                checked={riskForm.proxy_on_rate_limit}
+                onChange={(e) => {
+                  setRiskDirty(true);
+                  setRiskForm((prev) => ({ ...prev, proxy_on_rate_limit: e.target.checked }));
+                }}
+              />
+            </div>
+          </div>
+
+          {riskForm.proxy_on_rate_limit ? (
+            <div className="field-group">
+              <label className="field-label" htmlFor="risk-proxy-platform">
+                {t("借道代理平台")}
+              </label>
+              <Select
+                id="risk-proxy-platform"
+                value={riskForm.proxy_platform_id}
+                onChange={(e) => {
+                  setRiskDirty(true);
+                  setRiskForm((prev) => ({ ...prev, proxy_platform_id: e.target.value }));
+                }}
+              >
+                <option value="">{t("全部健康节点（不限平台）")}</option>
+                {availablePlatforms.map((pf) => (
+                  <option key={pf.id} value={pf.id}>
+                    {pf.name} ({pf.routable_node_count})
+                  </option>
+                ))}
+              </Select>
+              <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+                {t("直连触发限流时，自动从所选平台随机挑健康节点换 IP 重试。")}
+              </p>
+            </div>
+          ) : null}
 
           <div className="platform-config-actions">
             <Button type="submit" size="sm" disabled={saveRiskMutation.isPending}>

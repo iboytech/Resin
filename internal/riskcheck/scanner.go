@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,8 +19,22 @@ import (
 
 // Hooks connect the risk scanner to Resin's pool and blacklist actions.
 type Hooks struct {
-	CollectEgressIPs func() []netip.Addr
-	BlockIPs         func(ips []string, evictLeases bool) (int, error)
+	CollectEgressIPs   func() []netip.Addr
+	BlockIPs           func(ips []string, evictLeases bool) (int, error)
+	NewProxyHTTPClient func(platformID string) (*http.Client, func(), error)
+}
+
+func isRateLimitOrBlockErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, kw := range []string{"429", "403", "denied", "limit", "quota", "rate", "score not found", "too many"} {
+		if strings.Contains(msg, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 // Scanner periodically inspects unique egress IPs and optionally auto-blocks high-risk ones.
@@ -261,6 +277,39 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 	checked := 0
 	var newlyBlocked []string
 	var lastErr string
+	directRateLimited := false
+
+	checkIP := func(ipStr string) (Result, error) {
+		if !directRateLimited || !cfg.ProxyOnRateLimit || s.hooks.NewProxyHTTPClient == nil {
+			res, err := s.client.Check(ctx, ipStr, cfg.Provider, cfg.APIKey)
+			if err == nil {
+				return res, nil
+			}
+			if !cfg.ProxyOnRateLimit || s.hooks.NewProxyHTTPClient == nil || !isRateLimitOrBlockErr(err) {
+				return Result{}, err
+			}
+			directRateLimited = true
+			log.Printf("[risk-check] direct query hit rate limit (%v), switching to Resin proxy pool (platform=%q)", err, cfg.ProxyPlatformID)
+		}
+
+		var proxyErr error
+		for attempt := 0; attempt < 3; attempt++ {
+			proxyClient, cleanup, err := s.hooks.NewProxyHTTPClient(cfg.ProxyPlatformID)
+			if err != nil {
+				proxyErr = err
+				break
+			}
+			res, err := s.client.CheckWithClient(ctx, proxyClient, ipStr, cfg.Provider, cfg.APIKey)
+			if cleanup != nil {
+				cleanup()
+			}
+			if err == nil {
+				return res, nil
+			}
+			proxyErr = err
+		}
+		return Result{}, proxyErr
+	}
 
 	for i, ipStr := range toCheck {
 		select {
@@ -280,7 +329,7 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 			}
 		}
 
-		res, err := s.client.Check(ctx, ipStr, cfg.Provider, cfg.APIKey)
+		res, err := checkIP(ipStr)
 		if err != nil {
 			lastErr = err.Error()
 			log.Printf("[risk-check] %s (%s) failed: %v", ipStr, cfg.Provider, err)

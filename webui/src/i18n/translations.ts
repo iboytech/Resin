@@ -794,6 +794,11 @@ Note: Once enabled, requests without authentication information are rejected ins
   "启用定时自动扫描": "Enable scheduled scan",
   "命中阈值自动拉黑": "Auto-block above threshold",
   "拉黑时释放旧租约": "Evict leases on auto-block",
+  "限流时走代理池换 IP": "Rotate via proxy pool on rate limit",
+  "借道代理平台": "Proxy Pool Platform",
+  "全部健康节点（不限平台）": "All healthy nodes (any platform)",
+  "直连触发限流时，自动从所选平台随机挑健康节点换 IP 重试。":
+    "When direct requests hit rate limits, automatically retry through a random healthy node from the selected platform.",
   "保存扫描配置": "Save Scan Settings",
   "已缓存 {{cached}} 个 IP · 高风险 {{high}} 个": "Cached {{cached}} IPs · {{high}} high risk",
   "最近扫描：{{time}}（新测 {{checked}}，自动拉黑 {{blocked}}）":
