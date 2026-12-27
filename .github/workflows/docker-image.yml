@@ -63,8 +63,8 @@ jobs:
         run: |
           BASE_TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo 'v1.4.1')"
           COMMITS="$(git rev-list "${BASE_TAG}..HEAD" --count 2>/dev/null || echo '0')"
-          if [ "${COMMITS}" -gt 0 ]; then
-            VERSION="${BASE_TAG}+${COMMITS}"
+          if [ "${COMMITS}" -gt 0 ] && [[ "${BASE_TAG}" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            VERSION="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
           else
             VERSION="${BASE_TAG}"
           fi
