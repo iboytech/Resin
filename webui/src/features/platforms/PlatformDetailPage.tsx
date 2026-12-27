@@ -665,6 +665,26 @@ export function PlatformDetailPage() {
                   </div>
 
                   <div className="field-group">
+                    <label className="field-label" aria-hidden="true">
+                      &nbsp;
+                    </label>
+                    <div className="subscription-switch-item">
+                      <label className="subscription-switch-label" htmlFor="detail-edit-bypass-ip-blacklist">
+                        <span>{t("忽略全局风险 IP 黑名单")}</span>
+                        <span
+                          className="subscription-info-icon"
+                          title={t("默认关闭（遵循全局风险 IP 黑名单）。开启后平台优先级最高，忽略全局出口 IP 黑名单与高风险拉黑，适合节点稀缺的小众国家。")}
+                          aria-label={t("默认关闭（遵循全局风险 IP 黑名单）。开启后平台优先级最高，忽略全局出口 IP 黑名单与高风险拉黑，适合节点稀缺的小众国家。")}
+                          tabIndex={0}
+                        >
+                          <Info size={13} />
+                        </span>
+                      </label>
+                      <Switch id="detail-edit-bypass-ip-blacklist" {...editForm.register("bypass_ip_blacklist")} />
+                    </div>
+                  </div>
+
+                  <div className="field-group">
                     <label className="field-label" htmlFor="detail-edit-empty-account-behavior">
                       {t("反向代理账号为空行为")}
                     </label>

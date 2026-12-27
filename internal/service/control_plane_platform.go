@@ -34,6 +34,7 @@ type PlatformResponse struct {
 	ReverseProxyFixedAccountHeader   string   `json:"reverse_proxy_fixed_account_header"`
 	AllocationPolicy                 string   `json:"allocation_policy"`
 	PassiveCircuitBreakerDisabled    bool     `json:"passive_circuit_breaker_disabled"`
+	BypassIPBlacklist                bool     `json:"bypass_ip_blacklist"`
 	UpdatedAt                        string   `json:"updated_at"`
 }
 
@@ -52,6 +53,7 @@ func platformToResponse(p model.Platform) PlatformResponse {
 		ReverseProxyFixedAccountHeader:   fixedHeader,
 		AllocationPolicy:                 p.AllocationPolicy,
 		PassiveCircuitBreakerDisabled:    p.PassiveCircuitBreakerDisabled,
+		BypassIPBlacklist:                platform.IsPlatformBypassingIPBlacklist(p.ID),
 		UpdatedAt:                        time.Unix(0, p.UpdatedAtNs).UTC().Format(time.RFC3339Nano),
 	}
 }
@@ -511,6 +513,13 @@ func (s *ControlPlaneService) UpdatePlatform(id string, patchJSON json.RawMessag
 	} else if ok {
 		cfg.PassiveCircuitBreakerDisabled = disabled
 	}
+	if bypass, ok, err := patch.optionalBool("bypass_ip_blacklist"); err != nil {
+		return nil, err
+	} else if ok {
+		if err := platform.SetPlatformBypassIPBlacklist(id, bypass); err != nil {
+			return nil, internal("persist platform ip filter", err)
+		}
+	}
 	if err := validatePlatformConfig(&cfg, regionFiltersPatched); err != nil {
 		return nil, err
 	}
@@ -542,6 +551,7 @@ func (s *ControlPlaneService) DeletePlatform(id string) error {
 		return internal("delete platform", err)
 	}
 	s.Pool.UnregisterPlatform(id)
+	_ = platform.SetPlatformBypassIPBlacklist(id, false)
 	return nil
 }
 

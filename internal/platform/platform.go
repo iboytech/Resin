@@ -135,12 +135,12 @@ func (p *Platform) evaluateNode(
 		return false
 	}
 
-	// 3. Egress IP must be known and not globally blocked.
+	// 3. Egress IP must be known and not globally blocked (unless this platform overrides and bypasses it).
 	egressIP := entry.GetEgressIP()
 	if !egressIP.IsValid() {
 		return false
 	}
-	if IsEgressIPBlocked(egressIP) {
+	if !IsPlatformBypassingIPBlacklist(p.ID) && IsEgressIPBlocked(egressIP) {
 		return false
 	}
 

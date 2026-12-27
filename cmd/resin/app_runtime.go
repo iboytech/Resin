@@ -416,6 +416,7 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 		MatcherRuntime: a.accountMatcher,
 	}
 	platform.InitResidentialConfig(a.envCfg.StateDir)
+	platform.InitPlatformIPFilter(a.envCfg.StateDir)
 	riskcheck.InitOpenASN(a.envCfg.CacheDir)
 	riskcheck.InitBlocklists(a.envCfg.CacheDir)
 	riskcheck.InitResidentialASN(a.envCfg.CacheDir)
