@@ -68,7 +68,8 @@ func ListProviders() []ProviderMeta {
 		ProviderProxyCheck:     3,
 		ProviderScamalytics:    4,
 		ProviderBoth:           5,
-		ProviderAbuseIPDB:      6,
+		ProviderIPAPI:          6,
+		ProviderAbuseIPDB:      7,
 	}
 	out := make([]ProviderMeta, 0, len(providerRegistry))
 	for _, p := range providerRegistry {
@@ -137,6 +138,7 @@ func init() {
 	RegisterProvider(&proxyCheckProvider{})
 	RegisterProvider(&scamalyticsProvider{})
 	RegisterProvider(&bothProvider{})
+	RegisterProvider(&ipapiProvider{})
 	RegisterProvider(&abuseIPDBProvider{})
 }
 
@@ -470,6 +472,156 @@ func (p *abuseIPDBProvider) Check(ctx context.Context, client *http.Client, ip, 
 		IPType:      ipType,
 		CountryCode: strings.ToLower(strings.TrimSpace(payload.Data.CountryCode)),
 		Tags:        NormalizeTags(ipType, isProxy),
+		CheckedAt:   time.Now().UTC().Format(time.RFC3339),
+	}, nil
+}
+
+// --- Built-in Provider 5: ipapi.is (free API key: 1000/day) ---
+
+type ipapiProvider struct{}
+
+func (p *ipapiProvider) Meta() ProviderMeta {
+	return ProviderMeta{
+		ID:             ProviderIPAPI,
+		Name:           "ipapi.is",
+		Description:    "需免费 API Key（每天 1000 次），精准识别机房/住宅/VPN/代理/Tor/滥用",
+		RequiresAPIKey: true,
+		SupportsAPIKey: true,
+	}
+}
+
+func parseIPAPIAbuserScore(raw string) int {
+	// Format example: "0.0042 (Low)" or "0.025 (Elevated)"
+	fields := strings.Fields(strings.TrimSpace(raw))
+	if len(fields) == 0 {
+		return 0
+	}
+	v, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	// Map 0.01 -> ~35, 0.03 -> ~75, 0.05+ -> 100
+	score := int(v * 2500)
+	if score > 100 {
+		score = 100
+	}
+	return score
+}
+
+func (p *ipapiProvider) Check(ctx context.Context, client *http.Client, ip, apiKey string) (Result, error) {
+	if strings.TrimSpace(apiKey) == "" {
+		return Result{}, fmt.Errorf("ipapi.is requires a free API key")
+	}
+	q := url.Values{}
+	q.Set("q", ip)
+	q.Set("key", strings.TrimSpace(apiKey))
+	endpoint := fmt.Sprintf("https://api.ipapi.is/?%s", q.Encode())
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return Result{}, err
+	}
+	req.Header.Set("User-Agent", "Resin-RiskCheck/1.0")
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return Result{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return Result{}, fmt.Errorf("ipapi.is http %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
+	if err != nil {
+		return Result{}, err
+	}
+
+	var payload struct {
+		Error        string `json:"error"`
+		IsDatacenter bool   `json:"is_datacenter"`
+		IsTor        bool   `json:"is_tor"`
+		IsProxy      bool   `json:"is_proxy"`
+		IsVPN        bool   `json:"is_vpn"`
+		IsAbuser     bool   `json:"is_abuser"`
+		IsMobile     bool   `json:"is_mobile"`
+		Company      struct {
+			Type        string `json:"type"`
+			AbuserScore string `json:"abuser_score"`
+		} `json:"company"`
+		ASN struct {
+			Type        string `json:"type"`
+			AbuserScore string `json:"abuser_score"`
+		} `json:"asn"`
+		Location struct {
+			CountryCode string `json:"country_code"`
+		} `json:"location"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return Result{}, fmt.Errorf("ipapi.is decode: %w", err)
+	}
+	if payload.Error != "" {
+		return Result{}, fmt.Errorf("ipapi.is error: %s", payload.Error)
+	}
+
+	score := 0
+	if s := parseIPAPIAbuserScore(payload.Company.AbuserScore); s > score {
+		score = s
+	}
+	if s := parseIPAPIAbuserScore(payload.ASN.AbuserScore); s > score {
+		score = s
+	}
+	if payload.IsDatacenter && score < 35 {
+		score = 35
+	}
+	if payload.IsVPN && score < 60 {
+		score = 60
+	}
+	if payload.IsProxy && score < 75 {
+		score = 75
+	}
+	if payload.IsAbuser && score < 80 {
+		score = 80
+	}
+	if payload.IsTor && score < 95 {
+		score = 95
+	}
+
+	ipType := strings.TrimSpace(payload.Company.Type)
+	if ipType == "" {
+		ipType = strings.TrimSpace(payload.ASN.Type)
+	}
+	if ipType == "" {
+		if payload.IsDatacenter {
+			ipType = "hosting"
+		} else if payload.IsMobile {
+			ipType = "mobile"
+		}
+	}
+	isProxy := payload.IsProxy || payload.IsVPN || payload.IsTor
+	tags := NormalizeTags(ipType, isProxy)
+	if payload.IsDatacenter {
+		hasDC := false
+		for _, t := range tags {
+			if t == "datacenter" {
+				hasDC = true
+				break
+			}
+		}
+		if !hasDC {
+			tags = append([]string{"datacenter"}, tags...)
+		}
+	}
+
+	return Result{
+		IP:          ip,
+		Score:       score,
+		RiskLevel:   scoreToLevel(score),
+		Provider:    ProviderIPAPI,
+		IsProxy:     isProxy,
+		IPType:      ipType,
+		CountryCode: strings.ToLower(strings.TrimSpace(payload.Location.CountryCode)),
+		Tags:        tags,
 		CheckedAt:   time.Now().UTC().Format(time.RFC3339),
 	}, nil
 }

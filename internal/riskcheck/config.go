@@ -15,6 +15,7 @@ const (
 	ProviderProxyCheck     = "proxycheck"
 	ProviderScamalytics    = "scamalytics"
 	ProviderBoth           = "both"
+	ProviderIPAPI          = "ipapi"
 	ProviderAbuseIPDB      = "abuseipdb"
 )
 
