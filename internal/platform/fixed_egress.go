@@ -88,6 +88,7 @@ func parseFixedEgressFile(raw []byte) (map[string]FixedEgress, error) {
 		var legacyIP string
 		if json.Unmarshal(msg, &legacyIP) == nil {
 			fe.IP = legacyIP
+			fe.Fallback = true
 		} else if err := json.Unmarshal(msg, &fe); err != nil {
 			continue
 		}

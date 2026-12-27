@@ -164,18 +164,22 @@ func HandleSetPlatformFixedEgressIP(cp *service.ControlPlaneService) http.Handle
 		id := PathParam(r, "id")
 		var body struct {
 			FixedEgressIP     string `json:"fixed_egress_ip"`
-			FallbackOnFailure bool   `json:"fallback_on_failure"`
+			FallbackOnFailure *bool  `json:"fallback_on_failure"`
 			EvictLeases       *bool  `json:"evict_leases"`
 		}
 		if err := DecodeBody(r, &body); err != nil {
 			writeDecodeBodyError(w, err)
 			return
 		}
+		fallback := true
+		if body.FallbackOnFailure != nil {
+			fallback = *body.FallbackOnFailure
+		}
 		evict := true
 		if body.EvictLeases != nil {
 			evict = *body.EvictLeases
 		}
-		resp, err := cp.SetPlatformFixedEgressIP(id, body.FixedEgressIP, body.FallbackOnFailure, evict)
+		resp, err := cp.SetPlatformFixedEgressIP(id, body.FixedEgressIP, fallback, evict)
 		if err != nil {
 			writeServiceError(w, err)
 			return

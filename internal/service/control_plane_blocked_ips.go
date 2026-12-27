@@ -361,7 +361,7 @@ func (s *ControlPlaneService) GetPlatformFixedEgressIP(platformID string) (*Plat
 		return nil, notFound("platform not found")
 	}
 	fixedIP := ""
-	fallbackOnFailure := false
+	fallbackOnFailure := true
 	if fe, ok := platform.GetPlatformFixedEgress(platformID); ok {
 		fixedIP = fe.IP.String()
 		fallbackOnFailure = fe.Fallback
@@ -419,7 +419,7 @@ func (s *ControlPlaneService) SetPlatformFixedEgressIP(
 	return &PlatformFixedEgressIPResponse{
 		PlatformID:         platformID,
 		FixedEgressIP:      canonical,
-		FallbackOnFailure:  canonical != "" && fallbackOnFailure,
+		FallbackOnFailure:  canonical == "" || fallbackOnFailure,
 		FallbackActive:     fallbackActive,
 		RoutableNodeCount:  plat.View().Size(),
 		EvictedLeases:      evicted,
