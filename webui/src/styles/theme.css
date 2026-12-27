@@ -1190,6 +1190,15 @@ a {
   align-self: start;
 }
 
+.dashboard-kpi-badge-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  justify-self: end;
+  align-self: start;
+}
+
 .dashboard-main-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

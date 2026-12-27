@@ -24,6 +24,8 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -59,7 +61,13 @@ jobs:
         env:
           CGO_ENABLED: 0
         run: |
-          VERSION="master-${GITHUB_SHA::8}"
+          BASE_TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo 'v1.4.1')"
+          COMMITS="$(git rev-list "${BASE_TAG}..HEAD" --count 2>/dev/null || echo '0')"
+          if [ "${COMMITS}" -gt 0 ]; then
+            VERSION="${BASE_TAG}+${COMMITS}"
+          else
+            VERSION="${BASE_TAG}"
+          fi
           GIT_COMMIT="${GITHUB_SHA::8}"
           BUILD_TIME="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           LDFLAGS="-s -w -X github.com/Resinat/Resin/internal/buildinfo.Version=${VERSION} -X github.com/Resinat/Resin/internal/buildinfo.GitCommit=${GIT_COMMIT} -X github.com/Resinat/Resin/internal/buildinfo.BuildTime=${BUILD_TIME}"

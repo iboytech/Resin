@@ -331,6 +331,7 @@ func (a *resinApp) initObservability() error {
 			authorities: func() []string {
 				return runtimeConfigSnapshot(a.runtimeCfg).LatencyAuthorities
 			},
+			geoLookup: a.geoSvc.Lookup,
 		},
 	})
 
