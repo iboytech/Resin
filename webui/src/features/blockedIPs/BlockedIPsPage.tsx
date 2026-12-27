@@ -14,20 +14,37 @@ import { ToastContainer } from "../../components/ui/Toast";
 import { useToast } from "../../hooks/useToast";
 import { useI18n } from "../../i18n";
 import { formatApiErrorMessage } from "../../lib/error-message";
+import { formatRelativeTime } from "../../lib/time";
 import { getAllRegions, getRegionName } from "../nodes/regions";
 import {
   addBlockedIPs,
   clearBlockedIPs,
   deleteBlockedIP,
+  getRiskCheckConfig,
   listBlockedIPs,
   listBlockedRegions,
+  listRiskCheckResults,
   replaceBlockedIPs,
   replaceBlockedRegions,
+  triggerRiskCheckScan,
+  updateRiskCheckConfig,
 } from "./api";
-import type { BlockedIPItem, BlockedRegionItem } from "./types";
+import type { BlockedIPItem, BlockedRegionItem, RiskCheckConfig, RiskCheckResult } from "./types";
 
 const EMPTY_ITEMS: BlockedIPItem[] = [];
 const EMPTY_REGIONS: BlockedRegionItem[] = [];
+const EMPTY_RISK_RESULTS: RiskCheckResult[] = [];
+
+const DEFAULT_RISK_CONFIG: RiskCheckConfig = {
+  enabled: false,
+  provider: "proxycheck",
+  api_key: "",
+  threshold: 75,
+  auto_block: true,
+  evict_leases: true,
+  scan_interval_minutes: 30,
+  cache_ttl_hours: 168,
+};
 
 function parseIPList(raw: string): string[] {
   return raw
@@ -49,6 +66,9 @@ export function BlockedIPsPage() {
   const [regionEvictLeases, setRegionEvictLeases] = useState(true);
   const [regionDirty, setRegionDirty] = useState(false);
 
+  const [riskForm, setRiskForm] = useState<RiskCheckConfig>(DEFAULT_RISK_CONFIG);
+  const [riskDirty, setRiskDirty] = useState(false);
+
   const { toasts, showToast, dismissToast } = useToast();
   const queryClient = useQueryClient();
 
@@ -66,8 +86,24 @@ export function BlockedIPsPage() {
     refetchInterval: 30_000,
   });
 
+  const riskConfigQuery = useQuery({
+    queryKey: ["risk-check-config"],
+    queryFn: () => getRiskCheckConfig(),
+    refetchInterval: 10_000,
+  });
+
+  const riskResultsQuery = useQuery({
+    queryKey: ["risk-check-results"],
+    queryFn: () => listRiskCheckResults(true),
+    refetchInterval: 15_000,
+  });
+
   const items = listQuery.data ?? EMPTY_ITEMS;
   const serverRegions = regionsQuery.data ?? EMPTY_REGIONS;
+  const riskProviders = riskConfigQuery.data?.providers ?? [];
+  const riskStatus = riskConfigQuery.data?.status;
+  const riskResults = riskResultsQuery.data ?? EMPTY_RISK_RESULTS;
+  const selectedProviderMeta = riskProviders.find((p) => p.id === riskForm.provider);
 
   const regionMatchCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -83,13 +119,63 @@ export function BlockedIPsPage() {
     }
   }, [regionsQuery.data, regionDirty]);
 
+  useEffect(() => {
+    if (!riskDirty && riskConfigQuery.data?.config) {
+      setRiskForm(riskConfigQuery.data.config);
+    }
+  }, [riskConfigQuery.data, riskDirty]);
+
   const invalidateAll = useCallback(async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["blocked-ips"] }),
       queryClient.invalidateQueries({ queryKey: ["blocked-regions"] }),
+      queryClient.invalidateQueries({ queryKey: ["risk-check-config"] }),
+      queryClient.invalidateQueries({ queryKey: ["risk-check-results"] }),
       queryClient.invalidateQueries({ queryKey: ["platforms"] }),
     ]);
   }, [queryClient]);
+
+  const saveRiskMutation = useMutation({
+    mutationFn: async () => updateRiskCheckConfig(riskForm),
+    onSuccess: async (resp) => {
+      setRiskDirty(false);
+      setRiskForm(resp.config);
+      await invalidateAll();
+      showToast("success", t("风险扫描配置已保存"));
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
+
+  const scanNowMutation = useMutation({
+    mutationFn: async () => triggerRiskCheckScan(),
+    onSuccess: async (resp) => {
+      await invalidateAll();
+      showToast("success", resp.started ? t("已启动高风险 IP 扫描") : t("扫描任务已在运行中"));
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
+
+  const quickBlockSingleMutation = useMutation({
+    mutationFn: async (ip: string) => addBlockedIPs([ip], riskForm.evict_leases),
+    onSuccess: async (resp) => {
+      await invalidateAll();
+      showToast(
+        "success",
+        t("已添加 {{added}} 条黑名单（共 {{total}} 条，释放 {{evicted}} 条租约）", {
+          added: resp.added?.length ?? 0,
+          total: resp.total,
+          evicted: resp.evicted_leases,
+        }),
+      );
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
 
   const saveRegionsMutation = useMutation({
     mutationFn: async () => replaceBlockedRegions(selectedRegions, regionEvictLeases),
@@ -270,6 +356,56 @@ export function BlockedIPsPage() {
     ];
   }, [t, deleteMutation]);
 
+  const riskColumns = useMemo(() => {
+    const columnHelper = createColumnHelper<RiskCheckResult>();
+    return [
+      columnHelper.accessor("ip", {
+        header: () => t("出口 IP / CIDR"),
+        cell: (info) => <code style={{ fontWeight: 600 }}>{info.getValue()}</code>,
+      }),
+      columnHelper.accessor("score", {
+        header: () => t("风险分"),
+        cell: (info) => (
+          <Badge variant={info.getValue() >= riskForm.threshold ? "danger" : "warning"}>
+            {info.getValue()}
+          </Badge>
+        ),
+      }),
+      columnHelper.accessor("provider", {
+        header: () => t("数据源"),
+        cell: (info) => <span className="muted">{info.getValue()}</span>,
+      }),
+      columnHelper.accessor("auto_blocked", {
+        header: () => t("状态"),
+        cell: (info) => (
+          <Badge variant={info.getValue() ? "danger" : "neutral"}>
+            {info.getValue() ? t("已自动拉黑") : t("仅观察")}
+          </Badge>
+        ),
+      }),
+      columnHelper.display({
+        id: "risk-actions",
+        header: () => t("操作"),
+        cell: (info) => {
+          const row = info.row.original;
+          if (row.auto_blocked) {
+            return <span className="muted">-</span>;
+          }
+          return (
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={quickBlockSingleMutation.isPending}
+              onClick={() => quickBlockSingleMutation.mutate(row.ip)}
+            >
+              {t("拉黑")}
+            </Button>
+          );
+        },
+      }),
+    ];
+  }, [t, riskForm.threshold, quickBlockSingleMutation]);
+
   return (
     <section className="geoip-page" style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
       <header className="module-header">
@@ -286,8 +422,10 @@ export function BlockedIPsPage() {
             onClick={() => {
               void listQuery.refetch();
               void regionsQuery.refetch();
+              void riskConfigQuery.refetch();
+              void riskResultsQuery.refetch();
             }}
-            disabled={listQuery.isFetching || regionsQuery.isFetching}
+            disabled={listQuery.isFetching || regionsQuery.isFetching || riskConfigQuery.isFetching}
           >
             <RefreshCw size={15} className={listQuery.isFetching || regionsQuery.isFetching ? "spin" : undefined} />
             {t("刷新")}
@@ -489,6 +627,203 @@ export function BlockedIPsPage() {
           <div className="empty-state">
             <Sparkles size={16} />
             <p>{listQuery.isLoading ? t("加载中...") : t("暂无黑名单 IP")}</p>
+          </div>
+        )}
+      </Card>
+
+      {/* 卡片三：高风险 IP 自动扫描 */}
+      <Card
+        className="platform-cards-container platform-directory-card"
+        style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
+      >
+        <div className="list-card-header">
+          <div>
+            <h3 style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              {t("高风险 IP 自动扫描")}
+              <Badge variant={riskForm.enabled ? "success" : "neutral"}>
+                {riskForm.enabled ? t("已开启") : t("已关闭")}
+              </Badge>
+            </h3>
+            <p>{t("定时检测节点池出口 IP 风险分（7 天本地缓存防限流），命中阈值可自动加入全局黑名单。")}</p>
+          </div>
+          <div className="detail-actions">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={scanNowMutation.isPending || riskStatus?.running}
+              onClick={() => scanNowMutation.mutate()}
+            >
+              <RefreshCw size={14} className={riskStatus?.running ? "spin" : undefined} />
+              {riskStatus?.running ? t("扫描中...") : t("立即扫描")}
+            </Button>
+          </div>
+        </div>
+
+        <form
+          className="form-grid platform-config-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveRiskMutation.mutate();
+          }}
+        >
+          <div className="field-group">
+            <label className="field-label" htmlFor="risk-provider">
+              {t("检测数据源")}
+            </label>
+            <Select
+              id="risk-provider"
+              value={riskForm.provider}
+              onChange={(e) => {
+                setRiskDirty(true);
+                setRiskForm((prev) => ({ ...prev, provider: e.target.value }));
+              }}
+            >
+              {riskProviders.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+            {selectedProviderMeta?.description ? (
+              <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+                {selectedProviderMeta.description}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="field-group">
+            <label className="field-label" htmlFor="risk-threshold">
+              {t("风险分阈值 (1-100)")}
+            </label>
+            <Input
+              id="risk-threshold"
+              type="number"
+              min={1}
+              max={100}
+              value={riskForm.threshold}
+              onChange={(e) => {
+                setRiskDirty(true);
+                setRiskForm((prev) => ({ ...prev, threshold: Number(e.target.value) || 75 }));
+              }}
+            />
+          </div>
+
+          <div className="field-group">
+            <label className="field-label" htmlFor="risk-interval">
+              {t("扫描间隔（分钟）")}
+            </label>
+            <Input
+              id="risk-interval"
+              type="number"
+              min={5}
+              max={1440}
+              value={riskForm.scan_interval_minutes}
+              onChange={(e) => {
+                setRiskDirty(true);
+                setRiskForm((prev) => ({ ...prev, scan_interval_minutes: Number(e.target.value) || 30 }));
+              }}
+            />
+          </div>
+
+          {selectedProviderMeta?.supports_api_key ? (
+            <div className="field-group">
+              <label className="field-label" htmlFor="risk-api-key">
+                {t("API Key（可选）")}
+              </label>
+              <Input
+                id="risk-api-key"
+                type="password"
+                value={riskForm.api_key}
+                placeholder={t("免 Key 源可留空；AbuseIPDB 必填")}
+                onChange={(e) => {
+                  setRiskDirty(true);
+                  setRiskForm((prev) => ({ ...prev, api_key: e.target.value }));
+                }}
+              />
+            </div>
+          ) : null}
+
+          <div className="field-group">
+            <div className="subscription-switch-item">
+              <label className="subscription-switch-label" htmlFor="risk-enabled">
+                <span>{t("启用定时自动扫描")}</span>
+              </label>
+              <Switch
+                id="risk-enabled"
+                checked={riskForm.enabled}
+                onChange={(e) => {
+                  setRiskDirty(true);
+                  setRiskForm((prev) => ({ ...prev, enabled: e.target.checked }));
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="field-group">
+            <div className="subscription-switch-item">
+              <label className="subscription-switch-label" htmlFor="risk-auto-block">
+                <span>{t("命中阈值自动拉黑")}</span>
+              </label>
+              <Switch
+                id="risk-auto-block"
+                checked={riskForm.auto_block}
+                onChange={(e) => {
+                  setRiskDirty(true);
+                  setRiskForm((prev) => ({ ...prev, auto_block: e.target.checked }));
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="field-group">
+            <div className="subscription-switch-item">
+              <label className="subscription-switch-label" htmlFor="risk-evict-leases">
+                <span>{t("拉黑时释放旧租约")}</span>
+              </label>
+              <Switch
+                id="risk-evict-leases"
+                checked={riskForm.evict_leases}
+                onChange={(e) => {
+                  setRiskDirty(true);
+                  setRiskForm((prev) => ({ ...prev, evict_leases: e.target.checked }));
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="platform-config-actions">
+            <Button type="submit" size="sm" disabled={saveRiskMutation.isPending}>
+              {saveRiskMutation.isPending ? t("保存中...") : t("保存扫描配置")}
+            </Button>
+          </div>
+        </form>
+
+        {riskStatus ? (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, fontSize: 13 }}>
+            <span className="muted">
+              {t("已缓存 {{cached}} 个 IP · 高风险 {{high}} 个", {
+                cached: riskStatus.cached_count,
+                high: riskStatus.high_risk_count,
+              })}
+            </span>
+            {riskStatus.last_scan_at ? (
+              <span className="muted">
+                {t("最近扫描：{{time}}（新测 {{checked}}，自动拉黑 {{blocked}}）", {
+                  time: formatRelativeTime(riskStatus.last_scan_at),
+                  checked: riskStatus.last_scan_checked,
+                  blocked: riskStatus.last_scan_blocked,
+                })}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
+        {riskResults.length > 0 ? (
+          <DataTable data={riskResults} columns={riskColumns} getRowId={(row) => row.ip} />
+        ) : (
+          <div className="empty-state">
+            <Sparkles size={16} />
+            <p>{t("暂无高风险 IP 检测记录")}</p>
           </div>
         )}
       </Card>

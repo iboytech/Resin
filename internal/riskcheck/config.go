@@ -1,0 +1,122 @@
+package riskcheck
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+const (
+	ProviderProxyCheck  = "proxycheck"
+	ProviderScamalytics = "scamalytics"
+	ProviderBoth        = "both"
+	ProviderAbuseIPDB   = "abuseipdb"
+)
+
+// Config controls automatic exit-IP risk scanning and auto-blocking.
+type Config struct {
+	Enabled             bool   `json:"enabled"`
+	Provider            string `json:"provider"`              // proxycheck | scamalytics | both
+	APIKey              string `json:"api_key"`               // optional proxycheck.io API key
+	Threshold           int    `json:"threshold"`             // 0..100, default 75
+	AutoBlock           bool   `json:"auto_block"`            // true = auto add to blocked-ips.txt
+	EvictLeases         bool   `json:"evict_leases"`          // evict leases when auto-blocking
+	ScanIntervalMinutes int    `json:"scan_interval_minutes"` // default 30
+	CacheTTLHours       int    `json:"cache_ttl_hours"`       // default 168 (7 days)
+}
+
+// DefaultConfig returns conservative defaults (disabled until opted in).
+func DefaultConfig() Config {
+	return Config{
+		Enabled:             false,
+		Provider:            ProviderProxyCheck,
+		APIKey:              "",
+		Threshold:           75,
+		AutoBlock:           true,
+		EvictLeases:         true,
+		ScanIntervalMinutes: 30,
+		CacheTTLHours:       168,
+	}
+}
+
+// Normalize validates and clamps config fields.
+func (c Config) Normalize() (Config, error) {
+	c.Provider = strings.ToLower(strings.TrimSpace(c.Provider))
+	if c.Provider == "" {
+		c.Provider = ProviderProxyCheck
+	}
+	p, ok := GetProvider(c.Provider)
+	if !ok {
+		return c, fmt.Errorf("invalid provider %q", c.Provider)
+	}
+	if p.Meta().RequiresAPIKey && strings.TrimSpace(c.APIKey) == "" {
+		return c, fmt.Errorf("provider %q requires api_key", c.Provider)
+	}
+	if c.Threshold < 1 || c.Threshold > 100 {
+		return c, fmt.Errorf("threshold must be between 1 and 100")
+	}
+	if c.ScanIntervalMinutes < 5 {
+		c.ScanIntervalMinutes = 5
+	}
+	if c.ScanIntervalMinutes > 1440 {
+		c.ScanIntervalMinutes = 1440
+	}
+	if c.CacheTTLHours < 1 {
+		c.CacheTTLHours = 1
+	}
+	if c.CacheTTLHours > 720 {
+		c.CacheTTLHours = 720
+	}
+	c.APIKey = strings.TrimSpace(c.APIKey)
+	return c, nil
+}
+
+// Result represents a cached IP risk assessment.
+type Result struct {
+	IP          string `json:"ip"`
+	Score       int    `json:"score"`
+	RiskLevel   string `json:"risk_level"`
+	Provider    string `json:"provider"`
+	IsProxy     bool   `json:"is_proxy"`
+	IPType      string `json:"ip_type,omitempty"`
+	AutoBlocked bool   `json:"auto_blocked"`
+	CheckedAt   string `json:"checked_at"`
+}
+
+// Status summarizes the scanner's live state.
+type Status struct {
+	Running         bool   `json:"running"`
+	LastScanAt      string `json:"last_scan_at"`
+	LastScanChecked int    `json:"last_scan_checked"`
+	LastScanBlocked int    `json:"last_scan_blocked"`
+	LastError       string `json:"last_error,omitempty"`
+	CachedCount     int    `json:"cached_count"`
+	HighRiskCount   int    `json:"high_risk_count"`
+}
+
+type jsonFileStore struct {
+	mu sync.Mutex
+}
+
+func (s *jsonFileStore) writeJSON(path string, v any) error {
+	if path == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/Resinat/Resin/internal/node"
 	"github.com/Resinat/Resin/internal/platform"
+	"github.com/Resinat/Resin/internal/riskcheck"
 	"github.com/Resinat/Resin/internal/routing"
 )
 
@@ -408,4 +409,59 @@ func (s *ControlPlaneService) SetPlatformFixedEgressIP(
 		EvictedLeases:      evicted,
 		AvailableEgressIPs: candidates,
 	}, nil
+}
+
+// ------------------------------------------------------------------
+// Automatic High-Risk Egress IP Scanner
+// ------------------------------------------------------------------
+
+// RiskCheckConfigResponse bundles scanner config, live status, and pluggable providers.
+type RiskCheckConfigResponse struct {
+	Config    riskcheck.Config         `json:"config"`
+	Status    riskcheck.Status         `json:"status"`
+	Providers []riskcheck.ProviderMeta `json:"providers"`
+}
+
+// GetRiskCheckConfig returns current risk scanner settings, status, and registered providers.
+func (s *ControlPlaneService) GetRiskCheckConfig() (*RiskCheckConfigResponse, error) {
+	if s == nil || s.RiskScanner == nil {
+		return nil, notFound("risk scanner not initialized")
+	}
+	return &RiskCheckConfigResponse{
+		Config:    s.RiskScanner.GetConfig(),
+		Status:    s.RiskScanner.GetStatus(),
+		Providers: riskcheck.ListProviders(),
+	}, nil
+}
+
+// UpdateRiskCheckConfig validates and persists scanner settings.
+func (s *ControlPlaneService) UpdateRiskCheckConfig(next riskcheck.Config) (*RiskCheckConfigResponse, error) {
+	if s == nil || s.RiskScanner == nil {
+		return nil, notFound("risk scanner not initialized")
+	}
+	updated, err := s.RiskScanner.UpdateConfig(next)
+	if err != nil {
+		return nil, invalidArg(err.Error())
+	}
+	return &RiskCheckConfigResponse{
+		Config:    updated,
+		Status:    s.RiskScanner.GetStatus(),
+		Providers: riskcheck.ListProviders(),
+	}, nil
+}
+
+// TriggerRiskCheckScan triggers an immediate background scan.
+func (s *ControlPlaneService) TriggerRiskCheckScan() (bool, error) {
+	if s == nil || s.RiskScanner == nil {
+		return false, notFound("risk scanner not initialized")
+	}
+	return s.RiskScanner.TriggerScan(), nil
+}
+
+// ListRiskCheckResults returns cached risk scan entries.
+func (s *ControlPlaneService) ListRiskCheckResults(highOnly bool) ([]riskcheck.Result, error) {
+	if s == nil || s.RiskScanner == nil {
+		return nil, notFound("risk scanner not initialized")
+	}
+	return s.RiskScanner.ListResults(highOnly), nil
 }

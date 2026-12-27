@@ -138,6 +138,12 @@ func NewServerWithAddress(
 		authed.Handle("DELETE /api/v1/blocked-ips/{entry...}", HandleDeleteBlockedIP(cp))
 		authed.Handle("GET /api/v1/blocked-regions", HandleListBlockedRegions(cp))
 		authed.Handle("PUT /api/v1/blocked-regions", HandleReplaceBlockedRegions(cp))
+
+		// Automatic High-Risk IP Scanner.
+		authed.Handle("GET /api/v1/risk-check/config", HandleGetRiskCheckConfig(cp))
+		authed.Handle("PUT /api/v1/risk-check/config", HandleUpdateRiskCheckConfig(cp))
+		authed.Handle("POST /api/v1/risk-check/actions/scan-now", HandleTriggerRiskCheckScan(cp))
+		authed.Handle("GET /api/v1/risk-check/results", HandleListRiskCheckResults(cp))
 	}
 
 	// Request log endpoints (always registered if repo is available).

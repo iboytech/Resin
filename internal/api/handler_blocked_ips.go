@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Resinat/Resin/internal/riskcheck"
 	"github.com/Resinat/Resin/internal/service"
 )
 
@@ -193,5 +194,64 @@ func HandleClearPlatformFixedEgressIP(cp *service.ControlPlaneService) http.Hand
 			return
 		}
 		WriteJSON(w, http.StatusOK, resp)
+	}
+}
+
+// HandleGetRiskCheckConfig handles GET /api/v1/risk-check/config.
+func HandleGetRiskCheckConfig(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		resp, err := cp.GetRiskCheckConfig()
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, resp)
+	}
+}
+
+// HandleUpdateRiskCheckConfig handles PUT /api/v1/risk-check/config.
+func HandleUpdateRiskCheckConfig(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body riskcheck.Config
+		if err := DecodeBody(r, &body); err != nil {
+			writeDecodeBodyError(w, err)
+			return
+		}
+		resp, err := cp.UpdateRiskCheckConfig(body)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, resp)
+	}
+}
+
+// HandleTriggerRiskCheckScan handles POST /api/v1/risk-check/actions/scan-now.
+func HandleTriggerRiskCheckScan(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		started, err := cp.TriggerRiskCheckScan()
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{
+			"started": started,
+		})
+	}
+}
+
+// HandleListRiskCheckResults handles GET /api/v1/risk-check/results.
+func HandleListRiskCheckResults(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		highOnly := strings.EqualFold(r.URL.Query().Get("high_only"), "true") || r.URL.Query().Get("high_only") == "1"
+		items, err := cp.ListRiskCheckResults(highOnly)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{
+			"items": items,
+			"total": len(items),
+		})
 	}
 }

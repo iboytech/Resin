@@ -1,0 +1,332 @@
+package riskcheck
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/Resinat/Resin/internal/platform"
+)
+
+// Hooks connect the risk scanner to Resin's pool and blacklist actions.
+type Hooks struct {
+	CollectEgressIPs func() []netip.Addr
+	BlockIPs         func(ips []string, evictLeases bool) (int, error)
+}
+
+// Scanner periodically inspects unique egress IPs and optionally auto-blocks high-risk ones.
+type Scanner struct {
+	cfgPath   string
+	cachePath string
+	hooks     Hooks
+	client    *ProviderClient
+	store     jsonFileStore
+
+	mu              sync.RWMutex
+	cfg             Config
+	cache           map[string]Result
+	lastScanAt      time.Time
+	lastScanChecked int
+	lastScanBlocked int
+	lastError       string
+
+	running atomic.Bool
+	stopCh  chan struct{}
+	wakeCh  chan struct{}
+}
+
+// NewScanner loads persisted config & cache from stateDir and prepares the scanner.
+func NewScanner(stateDir string, hooks Hooks) *Scanner {
+	s := &Scanner{
+		cfgPath:   filepath.Join(stateDir, "ip-risk-config.json"),
+		cachePath: filepath.Join(stateDir, "ip-risk-cache.json"),
+		hooks:     hooks,
+		client:    NewProviderClient(),
+		cfg:       DefaultConfig(),
+		cache:     make(map[string]Result),
+		stopCh:    make(chan struct{}),
+		wakeCh:    make(chan struct{}, 1),
+	}
+	s.loadFromDisk()
+	return s
+}
+
+func (s *Scanner) loadFromDisk() {
+	if raw, err := os.ReadFile(s.cfgPath); err == nil {
+		var parsed Config
+		if err := json.Unmarshal(raw, &parsed); err == nil {
+			if norm, normErr := parsed.Normalize(); normErr == nil {
+				s.cfg = norm
+			}
+		}
+	}
+	if raw, err := os.ReadFile(s.cachePath); err == nil {
+		var parsed map[string]Result
+		if err := json.Unmarshal(raw, &parsed); err == nil && parsed != nil {
+			s.cache = parsed
+		}
+	}
+}
+
+// Start launches the background periodic scan loop.
+func (s *Scanner) Start() {
+	go s.loop()
+}
+
+// Stop terminates the background loop.
+func (s *Scanner) Stop() {
+	select {
+	case <-s.stopCh:
+	default:
+		close(s.stopCh)
+	}
+}
+
+func (s *Scanner) loop() {
+	// Wait briefly after startup so initial egress probes populate the pool.
+	timer := time.NewTimer(15 * time.Second)
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case <-s.wakeCh:
+			s.RunScanOnce(context.Background())
+		case <-timer.C:
+			if s.GetConfig().Enabled {
+				s.RunScanOnce(context.Background())
+			}
+		}
+		interval := time.Duration(s.GetConfig().ScanIntervalMinutes) * time.Minute
+		if interval < 5*time.Minute {
+			interval = 5 * time.Minute
+		}
+		timer.Reset(interval)
+	}
+}
+
+// TriggerScan requests an asynchronous immediate scan.
+func (s *Scanner) TriggerScan() bool {
+	if s.running.Load() {
+		return false
+	}
+	select {
+	case s.wakeCh <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+// GetConfig returns the current scanner config.
+func (s *Scanner) GetConfig() Config {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cfg
+}
+
+// UpdateConfig validates, persists, and applies a new scanner config.
+func (s *Scanner) UpdateConfig(next Config) (Config, error) {
+	norm, err := next.Normalize()
+	if err != nil {
+		return Config{}, err
+	}
+	if err := s.store.writeJSON(s.cfgPath, norm); err != nil {
+		return Config{}, err
+	}
+	s.mu.Lock()
+	s.cfg = norm
+	s.mu.Unlock()
+	return norm, nil
+}
+
+// GetStatus returns live runtime status and cache summary.
+func (s *Scanner) GetStatus() Status {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	highRisk := 0
+	for _, item := range s.cache {
+		if item.Score >= s.cfg.Threshold {
+			highRisk++
+		}
+	}
+	lastAt := ""
+	if !s.lastScanAt.IsZero() {
+		lastAt = s.lastScanAt.UTC().Format(time.RFC3339)
+	}
+	return Status{
+		Running:         s.running.Load(),
+		LastScanAt:      lastAt,
+		LastScanChecked: s.lastScanChecked,
+		LastScanBlocked: s.lastScanBlocked,
+		LastError:       s.lastError,
+		CachedCount:     len(s.cache),
+		HighRiskCount:   highRisk,
+	}
+}
+
+// ListResults returns cached risk scan results sorted by score descending.
+func (s *Scanner) ListResults(highOnly bool) []Result {
+	s.mu.RLock()
+	threshold := s.cfg.Threshold
+	out := make([]Result, 0, len(s.cache))
+	for _, item := range s.cache {
+		if highOnly && item.Score < threshold {
+			continue
+		}
+		out = append(out, item)
+	}
+	s.mu.RUnlock()
+
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Score != out[j].Score {
+			return out[i].Score > out[j].Score
+		}
+		return out[i].IP < out[j].IP
+	})
+	return out
+}
+
+// RunScanOnce scans all uncached/expired unique egress IPs in the pool.
+func (s *Scanner) RunScanOnce(ctx context.Context) {
+	if !s.running.CompareAndSwap(false, true) {
+		return
+	}
+	defer s.running.Store(false)
+
+	if s.hooks.CollectEgressIPs == nil {
+		return
+	}
+
+	cfg := s.GetConfig()
+	cacheTTL := time.Duration(cfg.CacheTTLHours) * time.Hour
+	now := time.Now().UTC()
+
+	uniqueIPs := make(map[string]netip.Addr)
+	for _, addr := range s.hooks.CollectEgressIPs() {
+		if !addr.IsValid() {
+			continue
+		}
+		u := addr.Unmap()
+		if platform.IsEgressIPBlocked(u) {
+			continue
+		}
+		uniqueIPs[u.String()] = u
+	}
+
+	var toCheck []string
+	var cachedHighRisk []string
+	s.mu.RLock()
+	for ipStr := range uniqueIPs {
+		cached, ok := s.cache[ipStr]
+		if ok && cached.Provider == cfg.Provider {
+			if ts, err := time.Parse(time.RFC3339, cached.CheckedAt); err == nil && now.Sub(ts) < cacheTTL {
+				if cfg.AutoBlock && cached.Score >= cfg.Threshold {
+					cachedHighRisk = append(cachedHighRisk, ipStr)
+				}
+				continue
+			}
+		}
+		toCheck = append(toCheck, ipStr)
+	}
+	s.mu.RUnlock()
+	sort.Strings(toCheck)
+
+	checked := 0
+	var newlyBlocked []string
+	var lastErr string
+
+	for i, ipStr := range toCheck {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.stopCh:
+			return
+		default:
+		}
+		if i > 0 {
+			select {
+			case <-time.After(1500 * time.Millisecond):
+			case <-ctx.Done():
+				return
+			case <-s.stopCh:
+				return
+			}
+		}
+
+		res, err := s.client.Check(ctx, ipStr, cfg.Provider, cfg.APIKey)
+		if err != nil {
+			lastErr = err.Error()
+			log.Printf("[risk-check] %s (%s) failed: %v", ipStr, cfg.Provider, err)
+			continue
+		}
+		checked++
+		if cfg.AutoBlock && res.Score >= cfg.Threshold {
+			res.AutoBlocked = true
+			newlyBlocked = append(newlyBlocked, ipStr)
+		}
+
+		s.mu.Lock()
+		s.cache[ipStr] = res
+		s.mu.Unlock()
+	}
+
+	// Combine newly detected and previously cached high-risk IPs if auto-block is enabled.
+	toBlockSet := make(map[string]struct{}, len(newlyBlocked)+len(cachedHighRisk))
+	for _, ip := range newlyBlocked {
+		toBlockSet[ip] = struct{}{}
+	}
+	for _, ip := range cachedHighRisk {
+		toBlockSet[ip] = struct{}{}
+	}
+	var toBlock []string
+	for ip := range toBlockSet {
+		toBlock = append(toBlock, ip)
+	}
+	sort.Strings(toBlock)
+
+	blockedCount := 0
+	if cfg.AutoBlock && len(toBlock) > 0 && s.hooks.BlockIPs != nil {
+		if n, err := s.hooks.BlockIPs(toBlock, cfg.EvictLeases); err != nil {
+			lastErr = err.Error()
+			log.Printf("[risk-check] auto-block failed: %v", err)
+		} else {
+			blockedCount = n
+			s.mu.Lock()
+			for _, ip := range toBlock {
+				if item, ok := s.cache[ip]; ok {
+					item.AutoBlocked = true
+					s.cache[ip] = item
+				}
+			}
+			s.mu.Unlock()
+			log.Printf("[risk-check] auto-blocked %d high-risk egress IPs (threshold=%d)", n, cfg.Threshold)
+		}
+	}
+
+	s.mu.Lock()
+	s.lastScanAt = time.Now().UTC()
+	s.lastScanChecked = checked
+	s.lastScanBlocked = blockedCount
+	s.lastError = lastErr
+	snapshot := make(map[string]Result, len(s.cache))
+	for k, v := range s.cache {
+		snapshot[k] = v
+	}
+	s.mu.Unlock()
+
+	if checked > 0 || blockedCount > 0 {
+		if err := s.store.writeJSON(s.cachePath, snapshot); err != nil {
+			log.Printf("[risk-check] persist cache failed: %v", err)
+		}
+	}
+}

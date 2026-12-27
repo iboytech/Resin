@@ -6,10 +6,15 @@ import type {
   BlockedRegionItem,
   BlockedRegionsListResponse,
   BlockedRegionsMutationResponse,
+  RiskCheckConfig,
+  RiskCheckConfigResponse,
+  RiskCheckResult,
+  RiskCheckResultsResponse,
 } from "./types";
 
 const basePath = "/api/v1/blocked-ips";
 const regionsBasePath = "/api/v1/blocked-regions";
+const riskCheckBasePath = "/api/v1/risk-check";
 
 export async function listBlockedIPs(keyword?: string): Promise<BlockedIPItem[]> {
   const query = new URLSearchParams({
@@ -78,4 +83,29 @@ export async function replaceBlockedRegions(
       evict_leases: evictLeases,
     },
   });
+}
+
+export async function getRiskCheckConfig(): Promise<RiskCheckConfigResponse> {
+  return apiRequest<RiskCheckConfigResponse>(`${riskCheckBasePath}/config`);
+}
+
+export async function updateRiskCheckConfig(
+  config: RiskCheckConfig,
+): Promise<RiskCheckConfigResponse> {
+  return apiRequest<RiskCheckConfigResponse>(`${riskCheckBasePath}/config`, {
+    method: "PUT",
+    body: config,
+  });
+}
+
+export async function triggerRiskCheckScan(): Promise<{ started: boolean }> {
+  return apiRequest<{ started: boolean }>(`${riskCheckBasePath}/actions/scan-now`, {
+    method: "POST",
+  });
+}
+
+export async function listRiskCheckResults(highOnly = true): Promise<RiskCheckResult[]> {
+  const query = highOnly ? "?high_only=true" : "";
+  const data = await apiRequest<RiskCheckResultsResponse>(`${riskCheckBasePath}/results${query}`);
+  return Array.isArray(data.items) ? data.items : [];
 }

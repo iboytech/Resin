@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/Resinat/Resin/internal/platform"
 	"github.com/Resinat/Resin/internal/proxy"
 	"github.com/Resinat/Resin/internal/requestlog"
+	"github.com/Resinat/Resin/internal/riskcheck"
 	"github.com/Resinat/Resin/internal/routing"
 	"github.com/Resinat/Resin/internal/service"
 	"github.com/Resinat/Resin/internal/state"
@@ -401,6 +403,27 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 		GeoIP:          a.geoSvc,
 		MatcherRuntime: a.accountMatcher,
 	}
+	riskScanner := riskcheck.NewScanner(a.envCfg.StateDir, riskcheck.Hooks{
+		CollectEgressIPs: func() []netip.Addr {
+			var ips []netip.Addr
+			a.topoRuntime.pool.Range(func(_ node.Hash, entry *node.NodeEntry) bool {
+				if ip := entry.GetEgressIP(); ip.IsValid() {
+					ips = append(ips, ip)
+				}
+				return true
+			})
+			return ips
+		},
+		BlockIPs: func(ips []string, evictLeases bool) (int, error) {
+			resp, err := cpService.AddBlockedIPs(ips, evictLeases)
+			if err != nil {
+				return 0, err
+			}
+			return len(resp.Added), nil
+		},
+	})
+	cpService.RiskScanner = riskScanner
+	riskScanner.Start()
 
 	apiSrv := api.NewServerWithAddress(
 		a.envCfg.ListenAddress,

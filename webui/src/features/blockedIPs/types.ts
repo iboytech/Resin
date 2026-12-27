@@ -32,3 +32,54 @@ export type BlockedRegionsMutationResponse = {
   total: number;
   evicted_leases: number;
 };
+
+export type RiskProviderMeta = {
+  id: string;
+  name: string;
+  description: string;
+  requires_api_key: boolean;
+  supports_api_key: boolean;
+};
+
+export type RiskCheckConfig = {
+  enabled: boolean;
+  provider: string;
+  api_key: string;
+  threshold: number;
+  auto_block: boolean;
+  evict_leases: boolean;
+  scan_interval_minutes: number;
+  cache_ttl_hours: number;
+};
+
+export type RiskCheckStatus = {
+  running: boolean;
+  last_scan_at: string;
+  last_scan_checked: number;
+  last_scan_blocked: number;
+  last_error?: string;
+  cached_count: number;
+  high_risk_count: number;
+};
+
+export type RiskCheckConfigResponse = {
+  config: RiskCheckConfig;
+  status: RiskCheckStatus;
+  providers: RiskProviderMeta[];
+};
+
+export type RiskCheckResult = {
+  ip: string;
+  score: number;
+  risk_level: string;
+  provider: string;
+  is_proxy: boolean;
+  ip_type?: string;
+  auto_blocked: boolean;
+  checked_at: string;
+};
+
+export type RiskCheckResultsResponse = {
+  items: RiskCheckResult[];
+  total: number;
+};
