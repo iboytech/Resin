@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { AlertTriangle, Eraser, ExternalLink, Globe, RefreshCw, Sparkles, X, Zap } from "lucide-react";
+import { AlertTriangle, Eraser, ExternalLink, Globe, Pin, RefreshCw, Sparkles, X, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useLocation } from "react-router-dom";
 import { Badge } from "../../components/ui/Badge";
@@ -839,6 +839,30 @@ export function NodesPage() {
               disabled={isProbePending(node.node_hash, "latency")}
             >
               <Zap size={14} />
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              title={
+                activeFilters.platform_id
+                  ? t("设为当前平台固定出口 IP")
+                  : t("选择平台设为固定出口 IP")
+              }
+              disabled={!node.egress_ip || quickPinMutation.isPending}
+              onClick={() => {
+                if (!node.egress_ip) return;
+                if (activeFilters.platform_id) {
+                  quickPinMutation.mutate({
+                    platformId: activeFilters.platform_id,
+                    ip: node.egress_ip,
+                  });
+                } else {
+                  setSelectedNodeHash(node.node_hash);
+                  setDrawerOpen(true);
+                }
+              }}
+            >
+              <Pin size={14} />
             </Button>
           </div>
         );
