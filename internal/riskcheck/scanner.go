@@ -447,7 +447,7 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 	enrichWithOpenASN := func(ipStr string, res Result) Result {
 		if addr, err := netip.ParseAddr(ipStr); err == nil {
 			if asnInfo, ok := LookupOpenASN(addr); ok {
-				res.Tags = MergeTags(res.Tags, asnInfo.Tags)
+				res.Tags = MergeOpenASNTags(res.Tags, asnInfo.Tags)
 				if asnInfo.IsProxy {
 					res.IsProxy = true
 				}
@@ -676,7 +676,7 @@ func (s *Scanner) CheckIPNow(ctx context.Context, rawIP string) (Result, error) 
 		return Result{}, err
 	}
 	if asnInfo, ok := LookupOpenASN(addr.Unmap()); ok {
-		res.Tags = MergeTags(res.Tags, asnInfo.Tags)
+		res.Tags = MergeOpenASNTags(res.Tags, asnInfo.Tags)
 		if asnInfo.IsProxy {
 			res.IsProxy = true
 		}

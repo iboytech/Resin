@@ -496,13 +496,12 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 	cpService.RiskScanner = riskScanner
 	platform.SetResidentialIPInspector(func(ip netip.Addr) platform.ResidentialIPInfo {
 		var info platform.ResidentialIPInfo
+		// OpenASN acts as a fast 0ms negative filter (vetoing hosting/datacenter/VPN ASNs),
+		// while actual residential/mobile admission requires online provider confirmation
+		// (proxycheck / ipapi.is / AbuseIPDB) to avoid coarse ASN false positives (e.g. xTom/Bunny).
 		if asnInfo, ok := riskcheck.LookupOpenASN(ip); ok {
 			for _, tag := range asnInfo.Tags {
 				switch tag {
-				case "residential":
-					info.IsResidential = true
-				case "mobile":
-					info.IsMobile = true
 				case "datacenter":
 					info.IsDatacenter = true
 				case "proxy":
@@ -519,7 +518,9 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 			if res.IsProxy {
 				info.IsProxy = true
 			}
-			for _, tag := range res.Tags {
+			// Derive online-only tags from res.IPType so cached OpenASN tags never self-confirm.
+			onlineTags := riskcheck.NormalizeTags(res.IPType, res.IsProxy)
+			for _, tag := range onlineTags {
 				switch tag {
 				case "residential":
 					info.IsResidential = true

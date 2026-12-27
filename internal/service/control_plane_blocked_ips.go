@@ -699,7 +699,7 @@ func (s *ControlPlaneService) ListRiskCheckResults(highOnly bool) ([]riskcheck.R
 		if addr, err := netip.ParseAddr(items[i].IP); err == nil {
 			u := addr.Unmap()
 			if asnInfo, ok := riskcheck.LookupOpenASN(u); ok {
-				items[i].Tags = riskcheck.MergeTags(items[i].Tags, asnInfo.Tags)
+				items[i].Tags = riskcheck.MergeOpenASNTags(items[i].Tags, asnInfo.Tags)
 			}
 			if items[i].CountryCode == "" && s.GeoIP != nil {
 				items[i].CountryCode = strings.ToLower(s.GeoIP.Lookup(u))
