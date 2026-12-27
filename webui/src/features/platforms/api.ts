@@ -19,6 +19,7 @@ type ApiPlatform = Omit<Platform, "regex_filters" | "region_filters"> & {
   reverse_proxy_fixed_account_header?: string | null;
   passive_circuit_breaker_disabled?: boolean | null;
   bypass_ip_blacklist?: boolean | null;
+  dial_retry_enabled?: boolean | null;
 };
 
 type ApiPlatformLease = Partial<PlatformLease>;
@@ -49,6 +50,8 @@ function normalizePlatform(raw: ApiPlatform): Platform {
       typeof raw.passive_circuit_breaker_disabled === "boolean" ? raw.passive_circuit_breaker_disabled : false,
     bypass_ip_blacklist:
       typeof raw.bypass_ip_blacklist === "boolean" ? raw.bypass_ip_blacklist : false,
+    dial_retry_enabled:
+      typeof raw.dial_retry_enabled === "boolean" ? raw.dial_retry_enabled : true,
   };
 }
 

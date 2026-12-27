@@ -13,6 +13,7 @@ import (
 	"github.com/Resinat/Resin/internal/netutil"
 	"github.com/Resinat/Resin/internal/node"
 	"github.com/Resinat/Resin/internal/outbound"
+	"github.com/Resinat/Resin/internal/platform"
 	"github.com/Resinat/Resin/internal/routing"
 	M "github.com/sagernet/sing/common/metadata"
 )
@@ -97,6 +98,9 @@ func prepareConnectTunnel(
 				return tunnelPrepareResult{proxyErr: routeErr}
 			}
 			return lastFail
+		}
+		if attempt == 0 && maxAttempts > 1 && !platform.IsPlatformDialRetryEnabled(routed.Route.PlatformID) {
+			maxAttempts = 1
 		}
 		if attempt > 0 {
 			if _, seen := tried[routed.Route.NodeHash]; seen {

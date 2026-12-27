@@ -39,6 +39,7 @@ export const platformFormSchema = z.object({
   allocation_policy: z.enum(allocationPolicies),
   passive_circuit_breaker_disabled: z.boolean(),
   bypass_ip_blacklist: z.boolean(),
+  dial_retry_enabled: z.boolean(),
 }).superRefine((value, ctx) => {
   if (
     value.reverse_proxy_empty_account_behavior === "FIXED_HEADER" &&
@@ -65,6 +66,7 @@ export const defaultPlatformFormValues: PlatformFormValues = {
   allocation_policy: "BALANCED",
   passive_circuit_breaker_disabled: false,
   bypass_ip_blacklist: false,
+  dial_retry_enabled: true,
 };
 
 export function platformToFormValues(platform: Platform): PlatformFormValues {
@@ -82,6 +84,7 @@ export function platformToFormValues(platform: Platform): PlatformFormValues {
     allocation_policy: platform.allocation_policy,
     passive_circuit_breaker_disabled: platform.passive_circuit_breaker_disabled,
     bypass_ip_blacklist: platform.bypass_ip_blacklist,
+    dial_retry_enabled: platform.dial_retry_enabled,
   };
 }
 
@@ -96,6 +99,7 @@ function toPlatformPayloadBase(values: PlatformFormValues) {
     allocation_policy: values.allocation_policy,
     passive_circuit_breaker_disabled: values.passive_circuit_breaker_disabled,
     bypass_ip_blacklist: values.bypass_ip_blacklist,
+    dial_retry_enabled: values.dial_retry_enabled,
   };
 }
 

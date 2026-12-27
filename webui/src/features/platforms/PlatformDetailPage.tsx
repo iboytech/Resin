@@ -685,6 +685,26 @@ export function PlatformDetailPage() {
                   </div>
 
                   <div className="field-group">
+                    <label className="field-label" aria-hidden="true">
+                      &nbsp;
+                    </label>
+                    <div className="subscription-switch-item">
+                      <label className="subscription-switch-label" htmlFor="detail-edit-dial-retry">
+                        <span>{t("建连失败自动换节点重试")}</span>
+                        <span
+                          className="subscription-info-icon"
+                          title={t("默认开启。无账号随机/轮询请求遇到上游节点瞬时建连失败时，自动切换下一个健康节点重试（最多 2 次）；带账号粘性会话不受影响。")}
+                          aria-label={t("默认开启。无账号随机/轮询请求遇到上游节点瞬时建连失败时，自动切换下一个健康节点重试（最多 2 次）；带账号粘性会话不受影响。")}
+                          tabIndex={0}
+                        >
+                          <Info size={13} />
+                        </span>
+                      </label>
+                      <Switch id="detail-edit-dial-retry" {...editForm.register("dial_retry_enabled")} />
+                    </div>
+                  </div>
+
+                  <div className="field-group">
                     <label className="field-label" htmlFor="detail-edit-empty-account-behavior">
                       {t("反向代理账号为空行为")}
                     </label>

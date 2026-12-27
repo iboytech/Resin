@@ -15,6 +15,7 @@ export type Platform = {
   allocation_policy: PlatformAllocationPolicy;
   passive_circuit_breaker_disabled: boolean;
   bypass_ip_blacklist: boolean;
+  dial_retry_enabled: boolean;
   updated_at: string;
 };
 
@@ -36,6 +37,7 @@ export type PlatformCreateInput = {
   allocation_policy?: PlatformAllocationPolicy;
   passive_circuit_breaker_disabled?: boolean;
   bypass_ip_blacklist?: boolean;
+  dial_retry_enabled?: boolean;
 };
 
 export type PlatformUpdateInput = {
@@ -49,6 +51,7 @@ export type PlatformUpdateInput = {
   allocation_policy?: PlatformAllocationPolicy;
   passive_circuit_breaker_disabled?: boolean;
   bypass_ip_blacklist?: boolean;
+  dial_retry_enabled?: boolean;
 };
 
 export type PlatformLease = {

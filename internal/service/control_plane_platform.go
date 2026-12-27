@@ -35,6 +35,7 @@ type PlatformResponse struct {
 	AllocationPolicy                 string   `json:"allocation_policy"`
 	PassiveCircuitBreakerDisabled    bool     `json:"passive_circuit_breaker_disabled"`
 	BypassIPBlacklist                bool     `json:"bypass_ip_blacklist"`
+	DialRetryEnabled                 bool     `json:"dial_retry_enabled"`
 	UpdatedAt                        string   `json:"updated_at"`
 }
 
@@ -54,6 +55,7 @@ func platformToResponse(p model.Platform) PlatformResponse {
 		AllocationPolicy:                 p.AllocationPolicy,
 		PassiveCircuitBreakerDisabled:    p.PassiveCircuitBreakerDisabled,
 		BypassIPBlacklist:                platform.IsPlatformBypassingIPBlacklist(p.ID),
+		DialRetryEnabled:                 platform.IsPlatformDialRetryEnabled(p.ID),
 		UpdatedAt:                        time.Unix(0, p.UpdatedAtNs).UTC().Format(time.RFC3339Nano),
 	}
 }
@@ -520,6 +522,13 @@ func (s *ControlPlaneService) UpdatePlatform(id string, patchJSON json.RawMessag
 			return nil, internal("persist platform ip filter", err)
 		}
 	}
+	if dialRetry, ok, err := patch.optionalBool("dial_retry_enabled"); err != nil {
+		return nil, err
+	} else if ok {
+		if err := platform.SetPlatformDialRetryEnabled(id, dialRetry); err != nil {
+			return nil, internal("persist platform dial retry", err)
+		}
+	}
 	if err := validatePlatformConfig(&cfg, regionFiltersPatched); err != nil {
 		return nil, err
 	}
@@ -552,6 +561,7 @@ func (s *ControlPlaneService) DeletePlatform(id string) error {
 	}
 	s.Pool.UnregisterPlatform(id)
 	_ = platform.SetPlatformBypassIPBlacklist(id, false)
+	_ = platform.SetPlatformDialRetryEnabled(id, true)
 	return nil
 }
 

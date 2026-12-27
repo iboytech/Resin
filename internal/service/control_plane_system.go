@@ -105,6 +105,7 @@ var platformPatchAllowedFields = map[string]bool{
 	"allocation_policy":                    true,
 	"passive_circuit_breaker_disabled":     true,
 	"bypass_ip_blacklist":                  true,
+	"dial_retry_enabled":                   true,
 }
 
 var subscriptionPatchAllowedFields = map[string]bool{
