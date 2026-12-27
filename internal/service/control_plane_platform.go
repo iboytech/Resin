@@ -733,7 +733,7 @@ func (s *ControlPlaneService) nodeEntryToSummary(h node.Hash, entry *node.NodeEn
 			}
 		}
 		if asnInfo, ok := riskcheck.LookupOpenASN(egressIP); ok {
-			ns.IPRiskTags = riskcheck.MergeTags(ns.IPRiskTags, asnInfo.Tags)
+			ns.IPRiskTags = riskcheck.MergeOpenASNTags(ns.IPRiskTags, asnInfo.Tags)
 		}
 	}
 
