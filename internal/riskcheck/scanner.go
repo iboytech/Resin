@@ -274,10 +274,44 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 	s.mu.RUnlock()
 	sort.Strings(toCheck)
 
+	persistCache := func() {
+		s.mu.RLock()
+		snapshot := make(map[string]Result, len(s.cache))
+		for k, v := range s.cache {
+			snapshot[k] = v
+		}
+		s.mu.RUnlock()
+		if err := s.store.writeJSON(s.cachePath, snapshot); err != nil {
+			log.Printf("[risk-check] persist cache failed: %v", err)
+		}
+	}
+
 	checked := 0
-	var newlyBlocked []string
+	blockedCount := 0
 	var lastErr string
 	directRateLimited := false
+
+	// Immediately block previously cached high-risk IPs if auto-block is enabled.
+	if cfg.AutoBlock && len(cachedHighRisk) > 0 && s.hooks.BlockIPs != nil {
+		sort.Strings(cachedHighRisk)
+		if n, err := s.hooks.BlockIPs(cachedHighRisk, cfg.EvictLeases); err != nil {
+			lastErr = err.Error()
+			log.Printf("[risk-check] auto-block cached high-risk IPs failed: %v", err)
+		} else {
+			blockedCount += n
+			s.mu.Lock()
+			for _, ip := range cachedHighRisk {
+				if item, ok := s.cache[ip]; ok {
+					item.AutoBlocked = true
+					s.cache[ip] = item
+				}
+			}
+			s.mu.Unlock()
+			if n > 0 {
+				persistCache()
+			}
+		}
+	}
 
 	checkIP := func(ipStr string) (Result, error) {
 		if !directRateLimited || !cfg.ProxyOnRateLimit || s.hooks.NewProxyHTTPClient == nil {
@@ -314,18 +348,24 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 	for i, ipStr := range toCheck {
 		select {
 		case <-ctx.Done():
-			return
+			break
 		case <-s.stopCh:
-			return
+			break
 		default:
+		}
+		if ctx.Err() != nil {
+			break
 		}
 		if i > 0 {
 			select {
 			case <-time.After(1500 * time.Millisecond):
 			case <-ctx.Done():
-				return
+				break
 			case <-s.stopCh:
-				return
+				break
+			}
+			if ctx.Err() != nil {
+				break
 			}
 		}
 
@@ -336,46 +376,24 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 			continue
 		}
 		checked++
-		if cfg.AutoBlock && res.Score >= cfg.Threshold {
-			res.AutoBlocked = true
-			newlyBlocked = append(newlyBlocked, ipStr)
+		if cfg.AutoBlock && res.Score >= cfg.Threshold && s.hooks.BlockIPs != nil {
+			if n, blockErr := s.hooks.BlockIPs([]string{ipStr}, cfg.EvictLeases); blockErr != nil {
+				lastErr = blockErr.Error()
+				log.Printf("[risk-check] auto-block %s failed: %v", ipStr, blockErr)
+			} else {
+				res.AutoBlocked = true
+				blockedCount += n
+				log.Printf("[risk-check] auto-blocked high-risk IP %s (score=%d, threshold=%d)", ipStr, res.Score, cfg.Threshold)
+			}
 		}
 
 		s.mu.Lock()
 		s.cache[ipStr] = res
 		s.mu.Unlock()
-	}
 
-	// Combine newly detected and previously cached high-risk IPs if auto-block is enabled.
-	toBlockSet := make(map[string]struct{}, len(newlyBlocked)+len(cachedHighRisk))
-	for _, ip := range newlyBlocked {
-		toBlockSet[ip] = struct{}{}
-	}
-	for _, ip := range cachedHighRisk {
-		toBlockSet[ip] = struct{}{}
-	}
-	var toBlock []string
-	for ip := range toBlockSet {
-		toBlock = append(toBlock, ip)
-	}
-	sort.Strings(toBlock)
-
-	blockedCount := 0
-	if cfg.AutoBlock && len(toBlock) > 0 && s.hooks.BlockIPs != nil {
-		if n, err := s.hooks.BlockIPs(toBlock, cfg.EvictLeases); err != nil {
-			lastErr = err.Error()
-			log.Printf("[risk-check] auto-block failed: %v", err)
-		} else {
-			blockedCount = n
-			s.mu.Lock()
-			for _, ip := range toBlock {
-				if item, ok := s.cache[ip]; ok {
-					item.AutoBlocked = true
-					s.cache[ip] = item
-				}
-			}
-			s.mu.Unlock()
-			log.Printf("[risk-check] auto-blocked %d high-risk egress IPs (threshold=%d)", n, cfg.Threshold)
+		// Periodically flush cache so progress survives restarts mid-scan.
+		if checked%10 == 0 || res.AutoBlocked {
+			persistCache()
 		}
 	}
 
@@ -384,15 +402,9 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 	s.lastScanChecked = checked
 	s.lastScanBlocked = blockedCount
 	s.lastError = lastErr
-	snapshot := make(map[string]Result, len(s.cache))
-	for k, v := range s.cache {
-		snapshot[k] = v
-	}
 	s.mu.Unlock()
 
 	if checked > 0 || blockedCount > 0 {
-		if err := s.store.writeJSON(s.cachePath, snapshot); err != nil {
-			log.Printf("[risk-check] persist cache failed: %v", err)
-		}
+		persistCache()
 	}
 }
