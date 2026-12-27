@@ -21,6 +21,7 @@ import { useI18n } from "../../i18n";
 import { formatApiErrorMessage } from "../../lib/error-message";
 import { readPageSize, savePageSize } from "../../lib/page-size";
 import { formatDateTime, formatGoDuration, formatRelativeTime } from "../../lib/time";
+import { getResidentialPlatformsConfig } from "../blockedIPs/api";
 import {
   clearAllPlatformLeases,
   clearPlatformFixedEgressIP,
@@ -133,6 +134,13 @@ export function PlatformDetailPage() {
     refetchInterval: 30_000,
     placeholderData: (previous) => previous,
   });
+
+  const residentialQuery = useQuery({
+    queryKey: ["residential-platforms-config"],
+    queryFn: () => getResidentialPlatformsConfig(),
+    staleTime: 60_000,
+  });
+  const resSuffix = (residentialQuery.data?.config?.suffix || "_home").toLowerCase();
 
   const leasesPage = leaseQuery.data ?? {
     items: [],
@@ -474,6 +482,11 @@ export function PlatformDetailPage() {
                 <p>{platform.id}</p>
               </div>
               <div className="platform-detail-header-meta">
+                {resSuffix &&
+                platform.name.length > resSuffix.length &&
+                platform.name.toLowerCase().endsWith(resSuffix) ? (
+                  <Badge variant="info">{t("自动家宽")}</Badge>
+                ) : null}
                 <Badge variant={platform.id === ZERO_UUID ? "warning" : "success"}>
                   {platform.id === ZERO_UUID ? t("内置平台") : t("自定义平台")}
                 </Badge>
