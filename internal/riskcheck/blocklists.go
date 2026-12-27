@@ -1,0 +1,332 @@
+package riskcheck
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type blocklistFeed struct {
+	Name       string
+	URL        string
+	BaseScore  int
+	IsProxy    bool
+	MaxEntries int
+}
+
+// Curated lightweight high-signal open-source IP/CIDR blocklists.
+// Total resident memory stays ~3-6 MB via compact netip.Addr/Prefix + uint16 bitmask storage.
+var defaultBlocklistFeeds = []blocklistFeed{
+	{
+		Name:       "Spamhaus DROP",
+		URL:        "https://www.spamhaus.org/drop/drop.txt",
+		BaseScore:  90,
+		MaxEntries: 10000,
+	},
+	{
+		Name:       "FireHOL L1",
+		URL:        "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset",
+		BaseScore:  85,
+		MaxEntries: 15000,
+	},
+	{
+		Name:       "IPsum L3+",
+		URL:        "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt",
+		BaseScore:  80,
+		MaxEntries: 50000,
+	},
+	{
+		Name:       "proxifly",
+		URL:        "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/all/data.txt",
+		BaseScore:  80,
+		IsProxy:    true,
+		MaxEntries: 30000,
+	},
+	{
+		Name:       "Blocklist.de",
+		URL:        "https://lists.blocklist.de/lists/all.txt",
+		BaseScore:  75,
+		MaxEntries: 40000,
+	},
+	{
+		Name:       "Stop Forum Spam",
+		URL:        "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/stopforumspam_7d.ipset",
+		BaseScore:  75,
+		MaxEntries: 40000,
+	},
+}
+
+type blocklistPrefix struct {
+	prefix netip.Prefix
+	mask   uint16
+}
+
+type blocklistSnapshot struct {
+	ips          map[netip.Addr]uint16
+	prefixes     []blocklistPrefix
+	loadedFeeds  int
+	totalFeeds   int
+	refreshedAt  time.Time
+	partialError bool
+}
+
+type blocklistEngine struct {
+	feeds           []blocklistFeed
+	refreshInterval time.Duration
+	retryInterval   time.Duration
+
+	snap      atomic.Pointer[blocklistSnapshot]
+	refreshMu sync.Mutex
+}
+
+var defaultBlocklistEngine = newBlocklistEngine(defaultBlocklistFeeds, 24*time.Hour, 30*time.Minute)
+
+func newBlocklistEngine(feeds []blocklistFeed, refreshInterval, retryInterval time.Duration) *blocklistEngine {
+	return &blocklistEngine{
+		feeds:           feeds,
+		refreshInterval: refreshInterval,
+		retryInterval:   retryInterval,
+	}
+}
+
+// EnsureFresh refreshes the in-memory blocklist snapshot if it is empty or older than TTL.
+func (e *blocklistEngine) EnsureFresh(ctx context.Context, client *http.Client) (*blocklistSnapshot, error) {
+	if snap := e.snap.Load(); snap != nil && !e.needsRefresh(snap) {
+		return snap, nil
+	}
+
+	e.refreshMu.Lock()
+	defer e.refreshMu.Unlock()
+
+	if snap := e.snap.Load(); snap != nil && !e.needsRefresh(snap) {
+		return snap, nil
+	}
+
+	if client == nil {
+		client = &http.Client{Timeout: 20 * time.Second}
+	}
+
+	ips := make(map[netip.Addr]uint16, 32768)
+	prefixMasks := make(map[netip.Prefix]uint16, 4096)
+	loaded := 0
+	var lastErr error
+
+	for idx, feed := range e.feeds {
+		if idx >= 16 {
+			break
+		}
+		bit := uint16(1 << idx)
+		nIPs, nCIDRs, err := fetchAndParseFeed(ctx, client, feed, bit, ips, prefixMasks)
+		if err != nil {
+			lastErr = err
+			log.Printf("[risk-check] blocklist feed %s failed: %v", feed.Name, err)
+			continue
+		}
+		loaded++
+		_ = nIPs
+		_ = nCIDRs
+	}
+
+	if loaded == 0 {
+		if prev := e.snap.Load(); prev != nil {
+			return prev, nil
+		}
+		if lastErr != nil {
+			return nil, fmt.Errorf("all blocklist feeds failed: %w", lastErr)
+		}
+		return nil, fmt.Errorf("no blocklist feeds loaded")
+	}
+
+	prefixes := make([]blocklistPrefix, 0, len(prefixMasks))
+	for pfx, mask := range prefixMasks {
+		prefixes = append(prefixes, blocklistPrefix{prefix: pfx, mask: mask})
+	}
+
+	next := &blocklistSnapshot{
+		ips:          ips,
+		prefixes:     prefixes,
+		loadedFeeds:  loaded,
+		totalFeeds:   len(e.feeds),
+		refreshedAt:  time.Now().UTC(),
+		partialError: loaded < len(e.feeds),
+	}
+	e.snap.Store(next)
+	log.Printf("[risk-check] blocklists refreshed: feeds=%d/%d ips=%d cidrs=%d", loaded, len(e.feeds), len(ips), len(prefixes))
+	return next, nil
+}
+
+func (e *blocklistEngine) needsRefresh(snap *blocklistSnapshot) bool {
+	if snap == nil {
+		return true
+	}
+	age := time.Since(snap.refreshedAt)
+	if snap.partialError && age >= e.retryInterval {
+		return true
+	}
+	return age >= e.refreshInterval
+}
+
+func (e *blocklistEngine) Match(ctx context.Context, client *http.Client, ipStr string) ([]string, int, bool, error) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ipStr))
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("invalid ip %q: %w", ipStr, err)
+	}
+	addr = addr.Unmap()
+
+	snap, err := e.EnsureFresh(ctx, client)
+	if err != nil {
+		return nil, 0, false, err
+	}
+
+	mask := snap.ips[addr]
+	for _, entry := range snap.prefixes {
+		if entry.prefix.Contains(addr) {
+			mask |= entry.mask
+		}
+	}
+	if mask == 0 {
+		return nil, 0, false, nil
+	}
+
+	var hits []string
+	maxBase := 0
+	isProxy := false
+	for idx, feed := range e.feeds {
+		if idx >= 16 {
+			break
+		}
+		if mask&(1<<idx) != 0 {
+			hits = append(hits, feed.Name)
+			if feed.BaseScore > maxBase {
+				maxBase = feed.BaseScore
+			}
+			if feed.IsProxy {
+				isProxy = true
+			}
+		}
+	}
+	score := maxBase
+	if len(hits) > 1 {
+		score += 10 * (len(hits) - 1)
+		if score > 100 {
+			score = 100
+		}
+	}
+	return hits, score, isProxy, nil
+}
+
+func fetchAndParseFeed(
+	ctx context.Context,
+	client *http.Client,
+	feed blocklistFeed,
+	bit uint16,
+	ips map[netip.Addr]uint16,
+	prefixMasks map[netip.Prefix]uint16,
+) (int, int, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, feed.URL, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	req.Header.Set("User-Agent", "Resin-RiskCheck/1.0")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, 0, fmt.Errorf("http %d", resp.StatusCode)
+	}
+
+	// Stream line-by-line (max 16 MB safety limit per feed) to avoid memory spikes.
+	scanner := bufio.NewScanner(io.LimitReader(resp.Body, 16*1024*1024))
+	buf := make([]byte, 0, 64*1024)
+	scanner.Buffer(buf, 256*1024)
+
+	countIP := 0
+	countCIDR := 0
+	total := 0
+	for scanner.Scan() {
+		if feed.MaxEntries > 0 && total >= feed.MaxEntries {
+			break
+		}
+		addr, pfx, ok := parseBlocklistLine(scanner.Text())
+		if !ok {
+			continue
+		}
+		if pfx.IsValid() {
+			prefixMasks[pfx] |= bit
+			countCIDR++
+		} else if addr.IsValid() {
+			ips[addr] |= bit
+			countIP++
+		}
+		total++
+	}
+	if err := scanner.Err(); err != nil {
+		return countIP, countCIDR, err
+	}
+	return countIP, countCIDR, nil
+}
+
+// parseBlocklistLine extracts a single IP or CIDR from common open-source feed formats:
+// plain IP, CIDR, "CIDR ; SBL...", "IP\tcount", "scheme://ip:port", or "ip:port".
+func parseBlocklistLine(line string) (netip.Addr, netip.Prefix, bool) {
+	line = strings.TrimSpace(line)
+	if line == "" || line[0] == '#' || line[0] == ';' {
+		return netip.Addr{}, netip.Prefix{}, false
+	}
+	if i := strings.IndexAny(line, "#;"); i >= 0 {
+		line = strings.TrimSpace(line[:i])
+	}
+	if line == "" {
+		return netip.Addr{}, netip.Prefix{}, false
+	}
+
+	// Take first whitespace-delimited token (handles IPsum "1.2.3.4\t5").
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return netip.Addr{}, netip.Prefix{}, false
+	}
+	token := fields[0]
+
+	// Strip scheme if present (handles proxifly "http://1.2.3.4:8080").
+	if idx := strings.Index(token, "://"); idx >= 0 {
+		token = token[idx+3:]
+	}
+	// Strip path if any.
+	if idx := strings.IndexByte(token, '/'); idx >= 0 {
+		// Distinguish CIDR ("1.2.3.0/24") from URL path.
+		if pfx, err := netip.ParsePrefix(token); err == nil {
+			pfx = pfx.Masked()
+			if pfx.Bits() == pfx.Addr().BitLen() {
+				return pfx.Addr().Unmap(), netip.Prefix{}, true
+			}
+			return netip.Addr{}, pfx, true
+		}
+		token = token[:idx]
+	}
+
+	// Try direct IP first.
+	if addr, err := netip.ParseAddr(token); err == nil {
+		return addr.Unmap(), netip.Prefix{}, true
+	}
+
+	// Try host:port (handles "1.2.3.4:8080" or "[::1]:8080").
+	if ap, err := netip.ParseAddrPort(token); err == nil {
+		return ap.Addr().Unmap(), netip.Prefix{}, true
+	}
+
+	return netip.Addr{}, netip.Prefix{}, false
+}

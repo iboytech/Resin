@@ -262,6 +262,9 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 
 	cfg := s.GetConfig()
 	cacheTTL := time.Duration(cfg.CacheTTLHours) * time.Hour
+	if cfg.Provider == ProviderBlocklists && cacheTTL > 24*time.Hour {
+		cacheTTL = 24 * time.Hour
+	}
 	now := time.Now().UTC()
 
 	// Prune expired cache entries and enforce the configured entry cap when > 0.
@@ -402,6 +405,7 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 		s.mu.Unlock()
 	}()
 
+	lastUsedOnlineAPI := false
 	for i, ipStr := range toCheck {
 		select {
 		case <-ctx.Done():
@@ -413,7 +417,7 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 		if ctx.Err() != nil {
 			break
 		}
-		if i > 0 {
+		if i > 0 && lastUsedOnlineAPI {
 			select {
 			case <-time.After(1500 * time.Millisecond):
 			case <-ctx.Done():
@@ -431,6 +435,7 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 		s.mu.Unlock()
 
 		res, err := checkIP(ipStr)
+		lastUsedOnlineAPI = cfg.Provider != ProviderBlocklists && len(res.Blacklists) == 0
 		if err != nil {
 			lastErr = err.Error()
 			log.Printf("[risk-check] %s (%s) failed: %v", ipStr, cfg.Provider, err)

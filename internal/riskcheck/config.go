@@ -10,10 +10,12 @@ import (
 )
 
 const (
-	ProviderProxyCheck  = "proxycheck"
-	ProviderScamalytics = "scamalytics"
-	ProviderBoth        = "both"
-	ProviderAbuseIPDB   = "abuseipdb"
+	ProviderBlocklists     = "blocklists"
+	ProviderBlocklistsBoth = "blocklists_both"
+	ProviderProxyCheck     = "proxycheck"
+	ProviderScamalytics    = "scamalytics"
+	ProviderBoth           = "both"
+	ProviderAbuseIPDB      = "abuseipdb"
 )
 
 // Config controls automatic exit-IP risk scanning and auto-blocking.
@@ -94,6 +96,7 @@ type Result struct {
 	IPType      string   `json:"ip_type,omitempty"`
 	CountryCode string   `json:"country_code,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
+	Blacklists  []string `json:"blacklists,omitempty"`
 	AutoBlocked bool     `json:"auto_blocked"`
 	CheckedAt   string   `json:"checked_at"`
 }

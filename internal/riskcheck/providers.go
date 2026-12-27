@@ -63,10 +63,12 @@ func ListProviders() []ProviderMeta {
 	providerRegistryMu.RLock()
 	defer providerRegistryMu.RUnlock()
 	order := map[string]int{
-		ProviderProxyCheck:  1,
-		ProviderScamalytics: 2,
-		ProviderBoth:        3,
-		ProviderAbuseIPDB:   4,
+		ProviderBlocklists:     1,
+		ProviderBlocklistsBoth: 2,
+		ProviderProxyCheck:     3,
+		ProviderScamalytics:    4,
+		ProviderBoth:           5,
+		ProviderAbuseIPDB:      6,
 	}
 	out := make([]ProviderMeta, 0, len(providerRegistry))
 	for _, p := range providerRegistry {
@@ -130,10 +132,89 @@ func scoreToLevel(score int) string {
 }
 
 func init() {
+	RegisterProvider(&blocklistsProvider{})
+	RegisterProvider(&blocklistsBothProvider{})
 	RegisterProvider(&proxyCheckProvider{})
 	RegisterProvider(&scamalyticsProvider{})
 	RegisterProvider(&bothProvider{})
 	RegisterProvider(&abuseIPDBProvider{})
+}
+
+// --- Built-in Provider 0: Open-Source Blocklists (0ms local memory lookup, 24h auto-refresh) ---
+
+type blocklistsProvider struct{}
+
+func (p *blocklistsProvider) Meta() ProviderMeta {
+	return ProviderMeta{
+		ID:             ProviderBlocklists,
+		Name:           "开源黑名单库 (Spamhaus / FireHOL / IPsum / proxifly)",
+		Description:    "免 Key 无限流，内置 6 大公开黑名单每日自动更新，毫秒级全量检测",
+		RequiresAPIKey: false,
+		SupportsAPIKey: false,
+	}
+}
+
+func (p *blocklistsProvider) Check(ctx context.Context, client *http.Client, ip, _ string) (Result, error) {
+	hits, score, isProxy, err := defaultBlocklistEngine.Match(ctx, client, ip)
+	if err != nil {
+		return Result{}, err
+	}
+	var tags []string
+	if isProxy {
+		tags = append(tags, "proxy")
+	}
+	return Result{
+		IP:         ip,
+		Score:      score,
+		RiskLevel:  scoreToLevel(score),
+		Provider:   ProviderBlocklists,
+		IsProxy:    isProxy,
+		Tags:       tags,
+		Blacklists: hits,
+		CheckedAt:  time.Now().UTC().Format(time.RFC3339),
+	}, nil
+}
+
+// --- Built-in Provider 0.5: Open-Source Blocklists + Dual-Source (fast-path local, fallback online) ---
+
+type blocklistsBothProvider struct{}
+
+func (p *blocklistsBothProvider) Meta() ProviderMeta {
+	return ProviderMeta{
+		ID:             ProviderBlocklistsBoth,
+		Name:           "开源黑名单 + 双源交叉 (推荐)",
+		Description:    "先 0ms 过开源黑名单（每日自动更新），命中直接判定省额度；未命中再走 proxycheck + Scamalytics",
+		RequiresAPIKey: false,
+		SupportsAPIKey: true,
+	}
+}
+
+func (p *blocklistsBothProvider) Check(ctx context.Context, client *http.Client, ip, apiKey string) (Result, error) {
+	hits, score, isProxy, err := defaultBlocklistEngine.Match(ctx, client, ip)
+	if err == nil && len(hits) > 0 {
+		var tags []string
+		if isProxy {
+			tags = append(tags, "proxy")
+		}
+		return Result{
+			IP:         ip,
+			Score:      score,
+			RiskLevel:  scoreToLevel(score),
+			Provider:   ProviderBlocklistsBoth,
+			IsProxy:    isProxy,
+			Tags:       tags,
+			Blacklists: hits,
+			CheckedAt:  time.Now().UTC().Format(time.RFC3339),
+		}, nil
+	}
+
+	bp, _ := GetProvider(ProviderBoth)
+	res, err := bp.Check(ctx, client, ip, apiKey)
+	if err != nil {
+		return Result{}, err
+	}
+	res.Provider = ProviderBlocklistsBoth
+	return res, nil
 }
 
 // --- Built-in Provider 1: proxycheck.io ---

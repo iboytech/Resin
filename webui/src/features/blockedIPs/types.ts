@@ -85,6 +85,7 @@ export type RiskCheckResult = {
   ip_type?: string;
   country_code?: string;
   tags?: string[];
+  blacklists?: string[];
   auto_blocked: boolean;
   checked_at: string;
 };

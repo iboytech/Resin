@@ -609,6 +609,7 @@ type NodeSummary struct {
 	IPRiskLevel                      string    `json:"ip_risk_level,omitempty"`
 	IPRiskRegion                     string    `json:"ip_risk_region,omitempty"`
 	IPRiskTags                       []string  `json:"ip_risk_tags,omitempty"`
+	IPRiskBlacklists                 []string  `json:"ip_risk_blacklists,omitempty"`
 	LastEgressUpdate                 string    `json:"last_egress_update,omitempty"`
 	LastLatencyProbeAttempt          string    `json:"last_latency_probe_attempt,omitempty"`
 	LastAuthorityLatencyProbeAttempt string    `json:"last_authority_latency_probe_attempt,omitempty"`
@@ -690,6 +691,7 @@ func (s *ControlPlaneService) nodeEntryToSummary(h node.Hash, entry *node.NodeEn
 				ns.IPRiskLevel = risk.RiskLevel
 				ns.IPRiskRegion = risk.CountryCode
 				ns.IPRiskTags = risk.Tags
+				ns.IPRiskBlacklists = risk.Blacklists
 			}
 		}
 	}

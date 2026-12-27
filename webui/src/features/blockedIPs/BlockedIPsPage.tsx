@@ -427,7 +427,20 @@ export function BlockedIPsPage() {
     return [
       columnHelper.accessor("ip", {
         header: () => t("出口 IP / CIDR"),
-        cell: (info) => <code style={{ fontWeight: 600 }}>{info.getValue()}</code>,
+        cell: (info) => {
+          const ip = info.getValue();
+          return (
+            <a
+              href={`https://ipfinal.com/ip?q=${encodeURIComponent(ip)}`}
+              target="_blank"
+              rel="noreferrer"
+              title={t("在 ipfinal.com 查看详查报告")}
+              style={{ color: "inherit", textDecoration: "none" }}
+            >
+              <code style={{ fontWeight: 600 }}>{ip}</code>
+            </a>
+          );
+        },
       }),
       columnHelper.accessor("score", {
         header: () => t("风险分"),
@@ -448,11 +461,17 @@ export function BlockedIPsPage() {
         header: () => t("属性"),
         cell: (info) => {
           const tags = info.getValue() ?? [];
-          if (!tags.length) {
+          const blacklists = info.row.original.blacklists ?? [];
+          if (!tags.length && !blacklists.length) {
             return <span className="muted">-</span>;
           }
           return (
             <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+              {blacklists.map((bl) => (
+                <Badge key={`bl-${bl}`} variant="danger" title={`${t("命中开源黑名单")}: ${bl}`}>
+                  {bl}
+                </Badge>
+              ))}
               {tags.map((tag) => (
                 <Badge key={tag} variant="neutral">
                   {tag === "datacenter" ? t("机房") : tag === "residential" ? t("住宅") : tag === "proxy" ? t("代理") : tag}

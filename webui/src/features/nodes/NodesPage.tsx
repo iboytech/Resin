@@ -567,10 +567,21 @@ export function NodesPage() {
     col.accessor("egress_ip", {
       header: t("出口 IP"),
       cell: (info) => {
-        const val = info.getValue() || "-";
+        const val = info.getValue();
+        if (!val) {
+          return <span className="muted">-</span>;
+        }
         return (
-          <div style={{ maxWidth: "120px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={val}>
-            {val}
+          <div style={{ maxWidth: "120px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={`${val} · ${t("点击查看 ipfinal.com 报告")}`}>
+            <a
+              href={`https://ipfinal.com/ip?q=${encodeURIComponent(val)}`}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              style={{ color: "inherit", textDecoration: "none" }}
+            >
+              {val}
+            </a>
           </div>
         );
       },
@@ -582,10 +593,11 @@ export function NodesPage() {
         const row = info.row.original;
         const score = row.ip_risk_score;
         const tags = row.ip_risk_tags ?? [];
+        const blacklists = row.ip_risk_blacklists ?? [];
         const detectedRegion = (row.ip_risk_region || "").trim().toLowerCase();
         const nodeRegion = (row.region || "").trim().toLowerCase();
         const regionMismatch = Boolean(detectedRegion) && detectedRegion !== nodeRegion;
-        if (score === undefined && tags.length === 0 && !regionMismatch) {
+        if (score === undefined && tags.length === 0 && blacklists.length === 0 && !regionMismatch) {
           return <span className="muted">-</span>;
         }
         const riskVariant =
@@ -597,6 +609,11 @@ export function NodesPage() {
                 {score}
               </Badge>
             ) : null}
+            {blacklists.slice(0, 2).map((bl) => (
+              <Badge key={`bl-${bl}`} variant="danger" title={`${t("命中开源黑名单")}: ${blacklists.join(", ")}`}>
+                {bl}
+              </Badge>
+            ))}
             {tags.slice(0, 2).map((tag) => (
               <Badge key={tag} variant="neutral">
                 {tag === "datacenter" ? t("机房") : tag === "residential" ? t("住宅") : tag === "proxy" ? t("代理") : tag}

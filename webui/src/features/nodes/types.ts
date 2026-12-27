@@ -25,6 +25,7 @@ export type NodeSummary = {
   ip_risk_level?: string;
   ip_risk_region?: string;
   ip_risk_tags?: string[];
+  ip_risk_blacklists?: string[];
   last_egress_update?: string;
   last_latency_probe_attempt?: string;
   last_authority_latency_probe_attempt?: string;
