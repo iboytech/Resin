@@ -321,6 +321,13 @@ Note: Once enabled, requests without authentication information are rejected ins
   "各开源威胁/代理名单的加载状态与条目数": "Load status and entry count for each open-source feed",
   "已加载": "Loaded",
   "待拉取": "Pending",
+  "生效中": "Active",
+  "已临时放开": "Temporarily Bypassed",
+  "全局黑名单生效": "Enforce Global Blacklist",
+  "全局黑名单已重新开启（释放 {{evicted}} 条租约）": "Global blacklist re-enabled ({{evicted}} leases evicted)",
+  "全局黑名单已临时放开（原有名单与扫描结果已完整保留）": "Global blacklist temporarily bypassed (entries and scan results preserved)",
+  "全局黑名单当前已临时放开：所有被拉黑的 IP 与地区已暂时恢复可用；黑名单列表与风险扫描结果均已完整保留，用完可随时重新开启。":
+    "Global blacklist is temporarily bypassed: all blocked IPs and regions are currently routable. Your blacklist entries and scan results are preserved and can be re-enabled anytime.",
   "地区已拉黑": "Region Blocked",
   "命中全局黑名单，所有平台不可路由": "Matched global blacklist; excluded from all platforms",
   "命中开源黑名单": "Matched open-source blocklist",

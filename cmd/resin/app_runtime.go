@@ -277,6 +277,10 @@ func (a *resinApp) bootstrapFromPersistence(engine *state.StateEngine) error {
 	if _, err := platform.LoadAllowedIPsFile(allowedIPsPath); err != nil {
 		log.Printf("Warning: load allowed egress IPs (%s): %v", allowedIPsPath, err)
 	}
+	blacklistStatePath := filepath.Join(a.envCfg.StateDir, "blacklist-state.json")
+	if _, err := platform.LoadBlacklistStateFile(blacklistStatePath); err != nil {
+		log.Printf("Warning: load blacklist state (%s): %v", blacklistStatePath, err)
+	}
 	fixedIPsPath := filepath.Join(a.envCfg.StateDir, "platform-fixed-ips.json")
 	if err := platform.SetPlatformFixedIPsFilePath(fixedIPsPath); err != nil {
 		log.Printf("Warning: load platform fixed egress IPs (%s): %v", fixedIPsPath, err)

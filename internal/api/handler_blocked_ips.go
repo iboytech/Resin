@@ -169,6 +169,37 @@ func HandleClearAllowedIPs(cp *service.ControlPlaneService) http.HandlerFunc {
 	}
 }
 
+// HandleGetBlacklistStatus handles GET /api/v1/blacklist/status.
+func HandleGetBlacklistStatus(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		WriteJSON(w, http.StatusOK, cp.GetGlobalBlacklistStatus())
+	}
+}
+
+// HandleSetBlacklistStatus handles PUT /api/v1/blacklist/status.
+func HandleSetBlacklistStatus(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Enabled     bool  `json:"enabled"`
+			EvictLeases *bool `json:"evict_leases"`
+		}
+		if err := DecodeBody(r, &body); err != nil {
+			writeDecodeBodyError(w, err)
+			return
+		}
+		evict := true
+		if body.EvictLeases != nil {
+			evict = *body.EvictLeases
+		}
+		resp, err := cp.SetGlobalBlacklistEnabled(body.Enabled, evict)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, resp)
+	}
+}
+
 // HandleListBlockedRegions handles GET /api/v1/blocked-regions.
 func HandleListBlockedRegions(cp *service.ControlPlaneService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

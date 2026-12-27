@@ -37,7 +37,7 @@ func HasBlockedRegions() bool {
 
 // IsRegionBlocked reports whether region is in the global region blocklist.
 func IsRegionBlocked(region string) bool {
-	if region == "" {
+	if !IsGlobalBlacklistEnabled() || region == "" {
 		return false
 	}
 	snap := globalBlockedRegions.Load()

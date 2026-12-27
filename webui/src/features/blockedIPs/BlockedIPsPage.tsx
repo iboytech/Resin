@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { ExternalLink, FileEdit, Plus, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-react";
+import { AlertTriangle, ExternalLink, FileEdit, Plus, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -27,6 +27,7 @@ import {
   clearBlockedIPs,
   deleteAllowedIP,
   deleteBlockedIP,
+  getBlacklistStatus,
   getRiskCheckConfig,
   listAllowedIPs,
   listBlockedIPs,
@@ -34,6 +35,7 @@ import {
   listRiskCheckResults,
   replaceBlockedIPs,
   replaceBlockedRegions,
+  setBlacklistStatus,
   triggerRiskCheckScan,
   updateRiskCheckConfig,
 } from "./api";
@@ -118,6 +120,30 @@ export function BlockedIPsPage() {
       }),
     [allRegions],
   );
+
+  const blacklistStatusQuery = useQuery({
+    queryKey: ["blacklist-status"],
+    queryFn: getBlacklistStatus,
+    refetchInterval: 30_000,
+  });
+  const blacklistEnabled = blacklistStatusQuery.data?.enabled ?? true;
+
+  const toggleBlacklistMutation = useMutation({
+    mutationFn: (nextEnabled: boolean) => setBlacklistStatus(nextEnabled, true),
+    onSuccess: async (resp) => {
+      await invalidateAll();
+      await queryClient.invalidateQueries({ queryKey: ["blacklist-status"] });
+      showToast(
+        "success",
+        resp.enabled
+          ? t("全局黑名单已重新开启（释放 {{evicted}} 条租约）", { evicted: resp.evicted_leases ?? 0 })
+          : t("全局黑名单已临时放开（原有名单与扫描结果已完整保留）"),
+      );
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
 
   const listQuery = useQuery({
     queryKey: ["blocked-ips", search],
@@ -781,17 +807,32 @@ export function BlockedIPsPage() {
     <section className="geoip-page" style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
       <header className="module-header">
         <div>
-          <h2>{t("黑名单配置")}</h2>
+          <h2 style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            {t("黑名单配置")}
+            <Badge variant={blacklistEnabled ? "success" : "warning"}>
+              {blacklistEnabled ? t("生效中") : t("已临时放开")}
+            </Badge>
+          </h2>
           <p className="module-description">
             {t("全局黑名单配置：支持按出口 IP / CIDR 及国家/地区全局屏蔽节点，对所有平台立即生效。")}
           </p>
         </div>
         <div className="detail-actions">
+          <label className="subscription-switch-label" style={{ gap: 8, marginRight: 8 }}>
+            <Switch
+              checked={blacklistEnabled}
+              disabled={toggleBlacklistMutation.isPending}
+              onChange={(e) => toggleBlacklistMutation.mutate(e.target.checked)}
+            />
+            <span>{t("全局黑名单生效")}</span>
+          </label>
           <Button
             variant="secondary"
             size="sm"
             onClick={() => {
+              void blacklistStatusQuery.refetch();
               void listQuery.refetch();
+              void allowedQuery.refetch();
               void regionsQuery.refetch();
               void riskConfigQuery.refetch();
               void riskResultsQuery.refetch();
@@ -803,6 +844,15 @@ export function BlockedIPsPage() {
           </Button>
         </div>
       </header>
+
+      {!blacklistEnabled ? (
+        <div className="callout callout-warning">
+          <AlertTriangle size={15} />
+          <span>
+            {t("全局黑名单当前已临时放开：所有被拉黑的 IP 与地区已暂时恢复可用；黑名单列表与风险扫描结果均已完整保留，用完可随时重新开启。")}
+          </span>
+        </div>
+      ) : null}
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
 

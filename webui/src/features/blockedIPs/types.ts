@@ -1,3 +1,8 @@
+export type BlacklistStatusResponse = {
+  enabled: boolean;
+  evicted_leases?: number;
+};
+
 export type BlockedIPItem = {
   entry: string;
   is_cidr: boolean;

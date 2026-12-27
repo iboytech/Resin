@@ -301,6 +301,38 @@ func (s *ControlPlaneService) ClearAllowedIPs() error {
 	return nil
 }
 
+// BlacklistStatusResponse represents the global blacklist master switch state.
+type BlacklistStatusResponse struct {
+	Enabled       bool `json:"enabled"`
+	EvictedLeases int  `json:"evicted_leases,omitempty"`
+}
+
+// GetGlobalBlacklistStatus returns whether global IP & region blacklists are enforced.
+func (s *ControlPlaneService) GetGlobalBlacklistStatus() BlacklistStatusResponse {
+	return BlacklistStatusResponse{
+		Enabled: platform.IsGlobalBlacklistEnabled(),
+	}
+}
+
+// SetGlobalBlacklistEnabled toggles global blacklist enforcement without clearing stored entries.
+func (s *ControlPlaneService) SetGlobalBlacklistEnabled(enabled bool, evictLeases bool) (BlacklistStatusResponse, error) {
+	if err := platform.SetGlobalBlacklistEnabled(enabled); err != nil {
+		return BlacklistStatusResponse{}, internal("persist blacklist state", err)
+	}
+	if s != nil && s.Pool != nil {
+		s.Pool.RebuildAllPlatforms()
+	}
+	evicted := 0
+	if enabled && evictLeases {
+		evicted += s.evictBlockedLeasesAllPlatforms()
+		evicted += s.evictBlockedRegionLeasesAllPlatforms()
+	}
+	return BlacklistStatusResponse{
+		Enabled:       enabled,
+		EvictedLeases: evicted,
+	}, nil
+}
+
 // ListBlockedRegions returns all globally blocked region codes with matched node counts.
 func (s *ControlPlaneService) ListBlockedRegions() []BlockedRegionItemResponse {
 	regions := platform.ListBlockedRegions()

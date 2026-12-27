@@ -1,5 +1,6 @@
 import { apiRequest } from "../../lib/api-client";
 import type {
+  BlacklistStatusResponse,
   BlockedIPItem,
   BlockedIPMutationResponse,
   BlockedIPPageResponse,
@@ -14,9 +15,27 @@ import type {
 } from "./types";
 
 const basePath = "/api/v1/blocked-ips";
+const blacklistStatusPath = "/api/v1/blacklist/status";
 const allowedBasePath = "/api/v1/allowed-ips";
 const regionsBasePath = "/api/v1/blocked-regions";
 const riskCheckBasePath = "/api/v1/risk-check";
+
+export async function getBlacklistStatus(): Promise<BlacklistStatusResponse> {
+  return apiRequest<BlacklistStatusResponse>(blacklistStatusPath);
+}
+
+export async function setBlacklistStatus(
+  enabled: boolean,
+  evictLeases = true,
+): Promise<BlacklistStatusResponse> {
+  return apiRequest<BlacklistStatusResponse>(blacklistStatusPath, {
+    method: "PUT",
+    body: {
+      enabled,
+      evict_leases: evictLeases,
+    },
+  });
+}
 
 export async function listBlockedIPs(keyword?: string): Promise<BlockedIPItem[]> {
   const query = new URLSearchParams({

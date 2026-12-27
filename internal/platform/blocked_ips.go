@@ -63,9 +63,9 @@ func MatchBlockedEntry(entry string, ip netip.Addr) bool {
 }
 
 // IsEgressIPBlocked checks in lock-free O(1) time (plus prefix scan) whether
-// an egress IP is in the global blocked list. Whitelisted IPs always bypass.
+// an egress IP is in the global blocked list. Whitelisted IPs and global bypass always pass.
 func IsEgressIPBlocked(ip netip.Addr) bool {
-	if !ip.IsValid() || IsEgressIPAllowed(ip) {
+	if !IsGlobalBlacklistEnabled() || !ip.IsValid() || IsEgressIPAllowed(ip) {
 		return false
 	}
 	snap := globalBlockedIPs.Load()

@@ -131,6 +131,8 @@ func NewServerWithAddress(
 		authed.Handle("POST /api/v1/geoip/actions/update-now", HandleGeoIPUpdate(cp))
 
 		// Blocked & Allowed Egress IPs.
+		authed.Handle("GET /api/v1/blacklist/status", HandleGetBlacklistStatus(cp))
+		authed.Handle("PUT /api/v1/blacklist/status", HandleSetBlacklistStatus(cp))
 		authed.Handle("GET /api/v1/blocked-ips", HandleListBlockedIPs(cp))
 		authed.Handle("POST /api/v1/blocked-ips", HandleAddBlockedIPs(cp))
 		authed.Handle("PUT /api/v1/blocked-ips", HandleReplaceBlockedIPs(cp))
