@@ -20,6 +20,7 @@ import (
 	"github.com/Resinat/Resin/internal/metrics"
 	"github.com/Resinat/Resin/internal/netutil"
 	"github.com/Resinat/Resin/internal/node"
+	"github.com/Resinat/Resin/internal/platform"
 	"github.com/Resinat/Resin/internal/proxy"
 	"github.com/Resinat/Resin/internal/requestlog"
 	"github.com/Resinat/Resin/internal/routing"
@@ -254,6 +255,23 @@ func (a *resinApp) bootstrapFromPersistence(engine *state.StateEngine) error {
 	}
 
 	// GeoIP moved to step 8 batch 1 (after lease restore, per DESIGN.md).
+
+	// Load global blocked egress IPs and per-platform fixed egress IP overrides before platform rebuild.
+	blockedIPsPath := os.Getenv("RESIN_BLOCKED_IPS_FILE")
+	if blockedIPsPath == "" {
+		blockedIPsPath = filepath.Join(a.envCfg.StateDir, "blocked-ips.txt")
+	}
+	platform.StartBlockedIPWatcher(blockedIPsPath, 5*time.Second, func() {
+		a.topoRuntime.pool.RebuildAllPlatforms()
+	})
+	blockedRegionsPath := filepath.Join(a.envCfg.StateDir, "blocked-regions.txt")
+	if _, err := platform.LoadBlockedRegionsFile(blockedRegionsPath); err != nil {
+		log.Printf("Warning: load blocked regions (%s): %v", blockedRegionsPath, err)
+	}
+	fixedIPsPath := filepath.Join(a.envCfg.StateDir, "platform-fixed-ips.json")
+	if err := platform.SetPlatformFixedIPsFilePath(fixedIPsPath); err != nil {
+		log.Printf("Warning: load platform fixed egress IPs (%s): %v", fixedIPsPath, err)
+	}
 
 	// Phase 8.1: Rebuild platform views BEFORE lease restore.
 	// DESIGN.md requires step 6 (rebuild) before step 7 (leases).

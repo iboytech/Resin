@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"regexp"
 	"sync"
+	"sync/atomic"
 
 	"github.com/Resinat/Resin/internal/node"
 )
@@ -45,6 +46,16 @@ type Platform struct {
 	// viewMu serializes both FullRebuild and NotifyDirty.
 	view   *RoutableView
 	viewMu sync.Mutex
+
+	// fixedFallbackActive is true while an egress pin with Fallback enabled has
+	// no routable node and the view temporarily contains all base-eligible nodes.
+	fixedFallbackActive atomic.Bool
+}
+
+// FixedEgressFallbackActive reports whether the platform currently routes via
+// fallback nodes because its pinned egress IP has no routable node.
+func (p *Platform) FixedEgressFallbackActive() bool {
+	return p.fixedFallbackActive.Load()
 }
 
 // NewPlatform creates a Platform with an empty routable view.
@@ -81,12 +92,32 @@ func (p *Platform) FullRebuild(
 	defer p.viewMu.Unlock()
 
 	p.view.Clear()
+	fixed, hasFixed := GetPlatformFixedEgress(p.ID)
+	var fallbackCandidates []node.Hash
+	strictCount := 0
 	poolRange(func(h node.Hash, entry *node.NodeEntry) bool {
-		if p.evaluateNode(entry, subLookup, geoLookup) {
+		if !p.evaluateNodeWithOptions(entry, subLookup, geoLookup, true) {
+			return true
+		}
+		switch {
+		case !hasFixed:
 			p.view.Add(h)
+		case entry.GetEgressIP().Unmap() == fixed.IP:
+			p.view.Add(h)
+			strictCount++
+		case fixed.Fallback:
+			fallbackCandidates = append(fallbackCandidates, h)
 		}
 		return true
 	})
+
+	fallback := hasFixed && fixed.Fallback && strictCount == 0
+	if fallback {
+		for _, h := range fallbackCandidates {
+			p.view.Add(h)
+		}
+	}
+	p.fixedFallbackActive.Store(fallback)
 }
 
 // NotifyDirty re-evaluates a single node and adds/removes it from the view.
@@ -97,21 +128,64 @@ func (p *Platform) NotifyDirty(
 	subLookup node.SubLookupFunc,
 	geoLookup GeoLookupFunc,
 ) {
+	_ = p.NotifyDirtyNeedsRebuild(h, getEntry, subLookup, geoLookup)
+}
+
+// NotifyDirtyNeedsRebuild re-evaluates a single node and reports whether the
+// egress-pin fallback mode must switch (strict <-> fallback). When it returns
+// true the caller should run FullRebuild; such switches are rare.
+func (p *Platform) NotifyDirtyNeedsRebuild(
+	h node.Hash,
+	getEntry GetEntryFunc,
+	subLookup node.SubLookupFunc,
+	geoLookup GeoLookupFunc,
+) bool {
 	p.viewMu.Lock()
 	defer p.viewMu.Unlock()
 
-	entry, ok := getEntry(h)
-	if !ok {
-		// Node was deleted from pool.
-		p.view.Remove(h)
-		return
+	fixed, hasFixed := GetPlatformFixedEgress(p.ID)
+	fallbackActive := p.fixedFallbackActive.Load()
+	if fallbackActive && (!hasFixed || !fixed.Fallback) {
+		// Pin config changed while in fallback; recompute from scratch.
+		return true
 	}
 
-	if p.evaluateNode(entry, subLookup, geoLookup) {
+	entry, ok := getEntry(h)
+	base := ok && p.evaluateNodeWithOptions(entry, subLookup, geoLookup, true)
+	matchesFixed := base && hasFixed && entry.GetEgressIP().Unmap() == fixed.IP
+
+	switch {
+	case !hasFixed:
+		p.setRoutable(h, base)
+		return false
+	case fallbackActive:
+		if matchesFixed {
+			return true // pinned IP recovered: switch back to strict mode
+		}
+		p.setRoutable(h, base)
+		return false
+	default:
+		p.setRoutable(h, matchesFixed)
+		return fixed.Fallback && p.view.Size() == 0
+	}
+}
+
+func (p *Platform) setRoutable(h node.Hash, routable bool) {
+	if routable {
 		p.view.Add(h)
 	} else {
 		p.view.Remove(h)
 	}
+}
+
+// MatchesBaseFilters reports whether entry satisfies all platform routing rules
+// except the temporary fixed egress IP override.
+func (p *Platform) MatchesBaseFilters(
+	entry *node.NodeEntry,
+	subLookup node.SubLookupFunc,
+	geoLookup GeoLookupFunc,
+) bool {
+	return p.evaluateNodeWithOptions(entry, subLookup, geoLookup, true)
 }
 
 // evaluateNode checks all filter conditions for platform routability.
@@ -119,6 +193,15 @@ func (p *Platform) evaluateNode(
 	entry *node.NodeEntry,
 	subLookup node.SubLookupFunc,
 	geoLookup GeoLookupFunc,
+) bool {
+	return p.evaluateNodeWithOptions(entry, subLookup, geoLookup, false)
+}
+
+func (p *Platform) evaluateNodeWithOptions(
+	entry *node.NodeEntry,
+	subLookup node.SubLookupFunc,
+	geoLookup GeoLookupFunc,
+	ignoreFixedIP bool,
 ) bool {
 	// 0. Disabled nodes are never routable.
 	if entry.IsDisabledBySubscriptions(subLookup) {
@@ -135,9 +218,22 @@ func (p *Platform) evaluateNode(
 		return false
 	}
 
-	// 3. Egress IP must be known.
+	// 3. Egress IP must be known and not globally blocked.
 	egressIP := entry.GetEgressIP()
 	if !egressIP.IsValid() {
+		return false
+	}
+	if IsEgressIPBlocked(egressIP) {
+		return false
+	}
+	if !ignoreFixedIP {
+		if fixed, ok := GetPlatformFixedEgress(p.ID); ok && egressIP.Unmap() != fixed.IP {
+			return false
+		}
+	}
+
+	// 3.1 Global region blocklist.
+	if HasBlockedRegions() && IsRegionBlocked(entry.GetRegion(geoLookup)) {
 		return false
 	}
 

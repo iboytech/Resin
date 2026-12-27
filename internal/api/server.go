@@ -84,6 +84,9 @@ func NewServerWithAddress(
 		authed.Handle("DELETE /api/v1/platforms/{id}", HandleDeletePlatform(cp))
 		authed.Handle("POST /api/v1/platforms/{id}/actions/reset-to-default", HandleResetPlatform(cp))
 		authed.Handle("POST /api/v1/platforms/{id}/actions/rebuild-routable-view", HandleRebuildPlatform(cp))
+		authed.Handle("GET /api/v1/platforms/{id}/fixed-egress-ip", HandleGetPlatformFixedEgressIP(cp))
+		authed.Handle("PUT /api/v1/platforms/{id}/fixed-egress-ip", HandleSetPlatformFixedEgressIP(cp))
+		authed.Handle("DELETE /api/v1/platforms/{id}/fixed-egress-ip", HandleClearPlatformFixedEgressIP(cp))
 
 		// Endpoints.
 		authed.Handle("GET /api/v1/endpoints", HandleListEndpoints(cp))
@@ -126,6 +129,15 @@ func NewServerWithAddress(
 		authed.Handle("GET /api/v1/geoip/lookup", HandleGeoIPLookup(cp))
 		authed.Handle("POST /api/v1/geoip/lookup", HandleGeoIPLookupPost(cp))
 		authed.Handle("POST /api/v1/geoip/actions/update-now", HandleGeoIPUpdate(cp))
+
+		// Blocked Egress IPs.
+		authed.Handle("GET /api/v1/blocked-ips", HandleListBlockedIPs(cp))
+		authed.Handle("POST /api/v1/blocked-ips", HandleAddBlockedIPs(cp))
+		authed.Handle("PUT /api/v1/blocked-ips", HandleReplaceBlockedIPs(cp))
+		authed.Handle("POST /api/v1/blocked-ips/actions/clear", HandleClearBlockedIPs(cp))
+		authed.Handle("DELETE /api/v1/blocked-ips/{entry...}", HandleDeleteBlockedIP(cp))
+		authed.Handle("GET /api/v1/blocked-regions", HandleListBlockedRegions(cp))
+		authed.Handle("PUT /api/v1/blocked-regions", HandleReplaceBlockedRegions(cp))
 	}
 
 	// Request log endpoints (always registered if repo is available).

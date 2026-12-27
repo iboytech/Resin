@@ -765,6 +765,71 @@ Note: Once enabled, requests without authentication information are rejected ins
   "总请求": "Total requests",
   "最近错误：{{message}}": "Recent error: {{message}}",
   "配置已更新（{{count}} 项变更）": "Config updated ({{count}} changes)",
+  "黑名单配置": "Blacklist",
+  "IP 黑名单": "IP Blacklist",
+  "全局黑名单配置：支持按出口 IP / CIDR 及国家/地区全局屏蔽节点，对所有平台立即生效。":
+    "Global blacklist: block nodes across all platforms by egress IP/CIDR or country/region.",
+  "全局地区黑名单": "Global Region Blacklist",
+  "按国家/地区代码全局屏蔽出口节点（如朝鲜 KP、俄罗斯 RU、伊朗 IR），对所有平台生效。":
+    "Globally exclude nodes in selected countries/regions (e.g. KP, RU, IR) across all platforms.",
+  "常用高风险地区快捷选择": "Quick select high-risk regions",
+  "添加其他国家 / 地区": "Add another country / region",
+  "选择要拉黑的国家/地区": "Select a country / region to block",
+  "保存地区黑名单": "Save Region Blacklist",
+  "暂无地区黑名单": "No blocked regions",
+  "地区黑名单已更新（共 {{total}} 个，释放 {{evicted}} 条租约）":
+    "Region blacklist updated (total {{total}}, evicted {{evicted}} leases)",
+  "全局出口 IP / CIDR 黑名单": "Global Egress IP / CIDR Blacklist",
+  "固定出口 IP": "Pinned Egress IP",
+  "失效时回退": "Fallback on failure",
+  "已回退": "Fallback",
+  "已回退（固定 IP {{ip}} 暂无可用节点）": "Fallback active (no healthy nodes for {{ip}})",
+  "从当前平台可选节点中锁定固定出口 IP（不影响原有正则/地区规则）。开启「失效时回退」后，固定 IP 全部节点不可用时将自动回退到平台其余节点，恢复后自动切回。":
+    "Pin this platform to an egress IP from its available nodes without altering regex/region filters. With fallback enabled, it automatically falls back to other eligible nodes if all nodes for the pinned IP fail, and switches back upon recovery.",
+  "按真实出口 IP 或 CIDR 全局屏蔽节点，对所有平台立即生效，支持热加载 blocked-ips.txt。":
+    "Globally block nodes by actual egress IP or CIDR across all platforms, with hot reload for blocked-ips.txt.",
+  "批量编辑": "Bulk Edit",
+  "清空": "Clear",
+  "快速拉黑出口 IP": "Quick Block Egress IPs",
+  "同时释放已绑定租约": "Evict existing bound leases",
+  "输入一个或多个 IP / CIDR（每行或逗号分隔），例如：\n1.2.3.4\n203.0.113.0/24":
+    "Enter one or more IPs / CIDRs (one per line or comma-separated), e.g.:\n1.2.3.4\n203.0.113.0/24",
+  "加入黑名单": "Add to Blacklist",
+  "提交中...": "Submitting...",
+  "搜索黑名单 IP / CIDR": "Search blocked IP / CIDR",
+  "暂无黑名单 IP": "No blocked IPs",
+  "出口 IP / CIDR": "Egress IP / CIDR",
+  "当前命中节点": "Matched Nodes",
+  "移出": "Remove",
+  "批量编辑 IP 黑名单": "Bulk Edit IP Blacklist",
+  "每行一个 IP 或 CIDR，保存后将整份覆盖当前黑名单并重建所有平台路由视图。":
+    "One IP or CIDR per line. Saving replaces the entire blacklist and rebuilds all platform routable views.",
+  "覆盖保存": "Replace & Save",
+  "确认清空全部黑名单 IP 吗？": "Clear all blocked IPs?",
+  "已添加 {{added}} 条黑名单（共 {{total}} 条，释放 {{evicted}} 条租约）":
+    "Added {{added}} entries (total {{total}}, evicted {{evicted}} leases)",
+  "黑名单已更新（共 {{total}} 条，释放 {{evicted}} 条租约）":
+    "Blacklist updated (total {{total}}, evicted {{evicted}} leases)",
+  "已移出黑名单：{{entry}}": "Removed from blacklist: {{entry}}",
+  "黑名单已清空": "Blacklist cleared",
+  "临时固定出口 IP": "Temporary Fixed Egress IP",
+  "已固定：{{ip}}": "Pinned: {{ip}}",
+  "未启用": "Inactive",
+  "同时释放其他 IP 租约": "Evict leases on other IPs",
+  "临时将该平台路由锁定到指定出口 IP（不影响原有正则/地区规则），取消固定后立即恢复完整节点池。":
+    "Temporarily pin this platform to a specific egress IP without changing existing regex/region rules. Unpin to restore the full pool immediately.",
+  "请选择当前平台内的出口 IP": "Select an egress IP from this platform",
+  "当前已固定 · 暂无可用节点": "Currently pinned · no healthy nodes",
+  "{{count}} 个节点": "{{count}} nodes",
+  "刷新可选出口 IP 列表": "Refresh available egress IPs",
+  "应用中...": "Applying...",
+  "应用固定 IP": "Apply Fixed IP",
+  "取消中...": "Clearing...",
+  "取消固定": "Unpin",
+  "已临时固定出口 IP：{{ip}}（可路由节点 {{count}}，释放租约 {{evicted}}）":
+    "Pinned egress IP: {{ip}} (routable nodes: {{count}}, evicted leases: {{evicted}})",
+  "已取消临时固定出口 IP（当前可路由节点 {{count}}）":
+    "Unpinned egress IP (routable nodes: {{count}})",
 };
 
 export function translateDocumentTitle(locale: AppLocale): string {

@@ -1,0 +1,399 @@
+package service
+
+import (
+	"net/netip"
+	"sort"
+	"strings"
+
+	"github.com/Resinat/Resin/internal/node"
+	"github.com/Resinat/Resin/internal/platform"
+	"github.com/Resinat/Resin/internal/routing"
+)
+
+// ------------------------------------------------------------------
+// Global Blocked Egress IPs & Per-Platform Fixed Egress IP
+// ------------------------------------------------------------------
+
+// BlockedIPItemResponse represents a single blocked IP/CIDR entry with live node match count.
+type BlockedIPItemResponse struct {
+	Entry            string `json:"entry"`
+	IsCIDR           bool   `json:"is_cidr"`
+	MatchedNodeCount int    `json:"matched_node_count"`
+}
+
+// BlockedIPMutationResponse summarizes a blacklist write operation.
+type BlockedIPMutationResponse struct {
+	Added         []string `json:"added,omitempty"`
+	Total         int      `json:"total"`
+	EvictedLeases int      `json:"evicted_leases"`
+}
+
+// BlockedRegionItemResponse represents a globally blocked country/region code.
+type BlockedRegionItemResponse struct {
+	Region           string `json:"region"`
+	MatchedNodeCount int    `json:"matched_node_count"`
+}
+
+// BlockedRegionsMutationResponse summarizes a region blocklist update.
+type BlockedRegionsMutationResponse struct {
+	Regions       []string `json:"regions"`
+	Total         int      `json:"total"`
+	EvictedLeases int      `json:"evicted_leases"`
+}
+
+// PlatformCandidateEgressIP describes a selectable egress IP within a platform.
+type PlatformCandidateEgressIP struct {
+	EgressIP  string `json:"egress_ip"`
+	Region    string `json:"region"`
+	NodeCount int    `json:"node_count"`
+}
+
+// PlatformFixedEgressIPResponse represents the temporary fixed egress IP of a platform.
+type PlatformFixedEgressIPResponse struct {
+	PlatformID         string                      `json:"platform_id"`
+	FixedEgressIP      string                      `json:"fixed_egress_ip"`
+	FallbackOnFailure  bool                        `json:"fallback_on_failure"`
+	FallbackActive     bool                        `json:"fallback_active"`
+	RoutableNodeCount  int                         `json:"routable_node_count"`
+	EvictedLeases      int                         `json:"evicted_leases,omitempty"`
+	AvailableEgressIPs []PlatformCandidateEgressIP `json:"available_egress_ips"`
+}
+
+// ListBlockedIPs returns all global blocked IP/CIDR entries with current matched node counts.
+func (s *ControlPlaneService) ListBlockedIPs() []BlockedIPItemResponse {
+	entries := platform.ListBlockedIPs()
+	if len(entries) == 0 {
+		return []BlockedIPItemResponse{}
+	}
+
+	counts := make([]int, len(entries))
+	if s != nil && s.Pool != nil {
+		s.Pool.Range(func(_ node.Hash, entry *node.NodeEntry) bool {
+			ip := entry.GetEgressIP()
+			if !ip.IsValid() {
+				return true
+			}
+			for i, rule := range entries {
+				if platform.MatchBlockedEntry(rule, ip) {
+					counts[i]++
+				}
+			}
+			return true
+		})
+	}
+
+	out := make([]BlockedIPItemResponse, len(entries))
+	for i, rule := range entries {
+		out[i] = BlockedIPItemResponse{
+			Entry:            rule,
+			IsCIDR:           strings.Contains(rule, "/"),
+			MatchedNodeCount: counts[i],
+		}
+	}
+	return out
+}
+
+func (s *ControlPlaneService) evictBlockedLeasesAllPlatforms() int {
+	if s == nil || s.Pool == nil || s.Router == nil {
+		return 0
+	}
+	evicted := 0
+	s.Pool.RangePlatforms(func(plat *platform.Platform) bool {
+		if plat == nil {
+			return true
+		}
+		var accounts []string
+		s.Router.RangeLeases(plat.ID, func(account string, lease routing.Lease) bool {
+			if platform.IsEgressIPBlocked(lease.EgressIP) {
+				accounts = append(accounts, account)
+			}
+			return true
+		})
+		for _, account := range accounts {
+			if s.Router.DeleteLease(plat.ID, account) {
+				evicted++
+			}
+		}
+		return true
+	})
+	return evicted
+}
+
+// AddBlockedIPs adds one or more IPs/CIDRs to the global blacklist, rebuilds all platforms,
+// and optionally evicts existing leases anchored to blocked IPs.
+func (s *ControlPlaneService) AddBlockedIPs(items []string, evictLeases bool) (*BlockedIPMutationResponse, error) {
+	added, total, err := platform.AddBlockedIPs(items)
+	if err != nil {
+		return nil, invalidArg(err.Error())
+	}
+	if s != nil && s.Pool != nil {
+		s.Pool.RebuildAllPlatforms()
+	}
+	evicted := 0
+	if evictLeases {
+		evicted = s.evictBlockedLeasesAllPlatforms()
+	}
+	return &BlockedIPMutationResponse{
+		Added:         added,
+		Total:         total,
+		EvictedLeases: evicted,
+	}, nil
+}
+
+// ReplaceBlockedIPs replaces the entire global blacklist, rebuilds all platforms,
+// and optionally evicts existing leases anchored to blocked IPs.
+func (s *ControlPlaneService) ReplaceBlockedIPs(items []string, evictLeases bool) (*BlockedIPMutationResponse, error) {
+	total, err := platform.ReplaceBlockedIPs(items)
+	if err != nil {
+		return nil, invalidArg(err.Error())
+	}
+	if s != nil && s.Pool != nil {
+		s.Pool.RebuildAllPlatforms()
+	}
+	evicted := 0
+	if evictLeases {
+		evicted = s.evictBlockedLeasesAllPlatforms()
+	}
+	return &BlockedIPMutationResponse{
+		Total:         total,
+		EvictedLeases: evicted,
+	}, nil
+}
+
+// RemoveBlockedIP removes a single IP/CIDR from the global blacklist and rebuilds all platforms.
+func (s *ControlPlaneService) RemoveBlockedIP(entry string) error {
+	removed, err := platform.RemoveBlockedIP(entry)
+	if err != nil {
+		return invalidArg(err.Error())
+	}
+	if !removed {
+		return notFound("blocked ip entry not found")
+	}
+	if s != nil && s.Pool != nil {
+		s.Pool.RebuildAllPlatforms()
+	}
+	return nil
+}
+
+// ClearBlockedIPs clears all global blacklist entries and rebuilds all platforms.
+func (s *ControlPlaneService) ClearBlockedIPs() error {
+	if err := platform.ClearBlockedIPs(); err != nil {
+		return internal("clear blocked ips", err)
+	}
+	if s != nil && s.Pool != nil {
+		s.Pool.RebuildAllPlatforms()
+	}
+	return nil
+}
+
+// ListBlockedRegions returns all globally blocked region codes with matched node counts.
+func (s *ControlPlaneService) ListBlockedRegions() []BlockedRegionItemResponse {
+	regions := platform.ListBlockedRegions()
+	if len(regions) == 0 {
+		return []BlockedRegionItemResponse{}
+	}
+
+	counts := make(map[string]int, len(regions))
+	var geoLookup platform.GeoLookupFunc
+	if s != nil && s.GeoIP != nil {
+		geoLookup = s.GeoIP.Lookup
+	}
+	if s != nil && s.Pool != nil {
+		s.Pool.Range(func(_ node.Hash, entry *node.NodeEntry) bool {
+			r := strings.ToLower(entry.GetRegion(geoLookup))
+			if r != "" && platform.IsRegionBlocked(r) {
+				counts[r]++
+			}
+			return true
+		})
+	}
+
+	out := make([]BlockedRegionItemResponse, len(regions))
+	for i, code := range regions {
+		out[i] = BlockedRegionItemResponse{
+			Region:           code,
+			MatchedNodeCount: counts[code],
+		}
+	}
+	return out
+}
+
+func (s *ControlPlaneService) evictBlockedRegionLeasesAllPlatforms() int {
+	if s == nil || s.Pool == nil || s.Router == nil || !platform.HasBlockedRegions() {
+		return 0
+	}
+	var geoLookup platform.GeoLookupFunc
+	if s.GeoIP != nil {
+		geoLookup = s.GeoIP.Lookup
+	}
+	evicted := 0
+	s.Pool.RangePlatforms(func(plat *platform.Platform) bool {
+		if plat == nil {
+			return true
+		}
+		var accounts []string
+		s.Router.RangeLeases(plat.ID, func(account string, lease routing.Lease) bool {
+			region := ""
+			if entry, ok := s.Pool.GetEntry(lease.NodeHash); ok && entry != nil {
+				region = entry.GetRegion(geoLookup)
+			} else if geoLookup != nil && lease.EgressIP.IsValid() {
+				region = geoLookup(lease.EgressIP)
+			}
+			if platform.IsRegionBlocked(region) {
+				accounts = append(accounts, account)
+			}
+			return true
+		})
+		for _, account := range accounts {
+			if s.Router.DeleteLease(plat.ID, account) {
+				evicted++
+			}
+		}
+		return true
+	})
+	return evicted
+}
+
+// ReplaceBlockedRegions replaces the global blocked regions list, rebuilds all platforms,
+// and optionally evicts leases anchored to blocked regions.
+func (s *ControlPlaneService) ReplaceBlockedRegions(regions []string, evictLeases bool) (*BlockedRegionsMutationResponse, error) {
+	total, err := platform.ReplaceBlockedRegions(regions)
+	if err != nil {
+		return nil, invalidArg(err.Error())
+	}
+	if s != nil && s.Pool != nil {
+		s.Pool.RebuildAllPlatforms()
+	}
+	evicted := 0
+	if evictLeases {
+		evicted = s.evictBlockedRegionLeasesAllPlatforms()
+	}
+	return &BlockedRegionsMutationResponse{
+		Regions:       platform.ListBlockedRegions(),
+		Total:         total,
+		EvictedLeases: evicted,
+	}, nil
+}
+
+func (s *ControlPlaneService) collectPlatformCandidateEgressIPs(plat *platform.Platform) []PlatformCandidateEgressIP {
+	if s == nil || s.Pool == nil || plat == nil {
+		return []PlatformCandidateEgressIP{}
+	}
+	subLookup := s.Pool.MakeSubLookup()
+	var geoLookup platform.GeoLookupFunc
+	if s.GeoIP != nil {
+		geoLookup = s.GeoIP.Lookup
+	}
+
+	type agg struct {
+		region string
+		count  int
+	}
+	byIP := make(map[string]*agg)
+	s.Pool.Range(func(_ node.Hash, entry *node.NodeEntry) bool {
+		if !plat.MatchesBaseFilters(entry, subLookup, geoLookup) {
+			return true
+		}
+		ip := entry.GetEgressIP()
+		if !ip.IsValid() {
+			return true
+		}
+		key := ip.Unmap().String()
+		item, ok := byIP[key]
+		if !ok {
+			item = &agg{region: entry.GetRegion(geoLookup)}
+			byIP[key] = item
+		}
+		item.count++
+		if item.region == "" {
+			item.region = entry.GetRegion(geoLookup)
+		}
+		return true
+	})
+
+	out := make([]PlatformCandidateEgressIP, 0, len(byIP))
+	for ip, item := range byIP {
+		out = append(out, PlatformCandidateEgressIP{
+			EgressIP:  ip,
+			Region:    item.region,
+			NodeCount: item.count,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].NodeCount != out[j].NodeCount {
+			return out[i].NodeCount > out[j].NodeCount
+		}
+		return out[i].EgressIP < out[j].EgressIP
+	})
+	return out
+}
+
+// GetPlatformFixedEgressIP returns the temporary fixed egress IP for a platform.
+func (s *ControlPlaneService) GetPlatformFixedEgressIP(platformID string) (*PlatformFixedEgressIPResponse, error) {
+	plat, ok := s.Pool.GetPlatform(platformID)
+	if !ok || plat == nil {
+		return nil, notFound("platform not found")
+	}
+	fixedIP := ""
+	fallbackOnFailure := false
+	if fe, ok := platform.GetPlatformFixedEgress(platformID); ok {
+		fixedIP = fe.IP.String()
+		fallbackOnFailure = fe.Fallback
+	}
+	return &PlatformFixedEgressIPResponse{
+		PlatformID:         platformID,
+		FixedEgressIP:      fixedIP,
+		FallbackOnFailure:  fallbackOnFailure,
+		FallbackActive:     plat.FixedEgressFallbackActive(),
+		RoutableNodeCount:  plat.View().Size(),
+		AvailableEgressIPs: s.collectPlatformCandidateEgressIPs(plat),
+	}, nil
+}
+
+// SetPlatformFixedEgressIP pins or clears a platform's temporary fixed egress IP,
+// rebuilds its routable view, and optionally evicts leases using other egress IPs.
+func (s *ControlPlaneService) SetPlatformFixedEgressIP(
+	platformID string,
+	rawIP string,
+	fallbackOnFailure bool,
+	evictOtherLeases bool,
+) (*PlatformFixedEgressIPResponse, error) {
+	plat, ok := s.Pool.GetPlatform(platformID)
+	if !ok || plat == nil {
+		return nil, notFound("platform not found")
+	}
+
+	canonical, err := platform.SetPlatformFixedEgressIP(platformID, rawIP, fallbackOnFailure)
+	if err != nil {
+		return nil, invalidArg(err.Error())
+	}
+
+	s.Pool.RebuildPlatform(plat)
+
+	evicted := 0
+	if evictOtherLeases && canonical != "" && !plat.FixedEgressFallbackActive() && s.Router != nil {
+		targetAddr := netip.MustParseAddr(canonical)
+		var accounts []string
+		s.Router.RangeLeases(platformID, func(account string, lease routing.Lease) bool {
+			if !lease.EgressIP.IsValid() || lease.EgressIP.Unmap() != targetAddr {
+				accounts = append(accounts, account)
+			}
+			return true
+		})
+		for _, account := range accounts {
+			if s.Router.DeleteLease(platformID, account) {
+				evicted++
+			}
+		}
+	}
+
+	return &PlatformFixedEgressIPResponse{
+		PlatformID:         platformID,
+		FixedEgressIP:      canonical,
+		FallbackOnFailure:  canonical != "" && fallbackOnFailure,
+		FallbackActive:     plat.FixedEgressFallbackActive(),
+		RoutableNodeCount:  plat.View().Size(),
+		EvictedLeases:      evicted,
+		AvailableEgressIPs: s.collectPlatformCandidateEgressIPs(plat),
+	}, nil
+}

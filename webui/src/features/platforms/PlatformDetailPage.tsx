@@ -22,11 +22,14 @@ import { readPageSize, savePageSize } from "../../lib/page-size";
 import { formatDateTime, formatGoDuration, formatRelativeTime } from "../../lib/time";
 import {
   clearAllPlatformLeases,
+  clearPlatformFixedEgressIP,
   deletePlatform,
   deletePlatformLease,
   getPlatform,
+  getPlatformFixedEgressIP,
   listPlatformLeases,
   resetPlatform,
+  setPlatformFixedEgressIP,
   updatePlatform,
 } from "./api";
 import {
@@ -72,6 +75,9 @@ export function PlatformDetailPage() {
   const [leasePageSize, setLeasePageSize] = useState<number>(() => readPageSize("platform-leases", LEASE_PAGE_SIZE_OPTIONS, LEASE_PAGE_SIZE_OPTIONS[0]));
   const [leaseSearch, setLeaseSearch] = useState("");
   const [debouncedLeaseSearch, setDebouncedLeaseSearch] = useState("");
+  const [fixedIPInput, setFixedIPInput] = useState("");
+  const [fixedIPFallback, setFixedIPFallback] = useState(false);
+  const [fixedIPEvictLeases, setFixedIPEvictLeases] = useState(true);
   const { toasts, showToast, dismissToast } = useToast();
   const queryClient = useQueryClient();
   const formatPlatformMutationError = (error: unknown) => {
@@ -91,6 +97,22 @@ export function PlatformDetailPage() {
   });
 
   const platform = platformQuery.data ?? null;
+
+  const fixedIPQuery = useQuery({
+    queryKey: ["platform-fixed-egress-ip", platformId],
+    queryFn: () => getPlatformFixedEgressIP(platformId),
+    enabled: Boolean(platformId),
+    refetchInterval: 30_000,
+  });
+  const currentFixedIP = fixedIPQuery.data?.fixed_egress_ip ?? "";
+  const currentFixedFallback = fixedIPQuery.data?.fallback_on_failure ?? false;
+  const currentFixedFallbackActive = fixedIPQuery.data?.fallback_active ?? false;
+  const candidateEgressIPs = fixedIPQuery.data?.available_egress_ips ?? [];
+
+  useEffect(() => {
+    setFixedIPInput(currentFixedIP);
+    setFixedIPFallback(currentFixedFallback);
+  }, [currentFixedIP, currentFixedFallback, platformId]);
 
   const leaseQuery = useQuery({
     queryKey: ["platform-leases", platform?.id, leasePage, leasePageSize, debouncedLeaseSearch],
@@ -252,6 +274,66 @@ export function PlatformDetailPage() {
         ]);
       }
       showToast("success", t("账号 {{account}} 的租约已释放", { account: lease.account }));
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
+
+  const setFixedIPMutation = useMutation({
+    mutationFn: async () => {
+      if (!platform) {
+        throw new Error("平台不存在或已被删除");
+      }
+      const trimmed = fixedIPInput.trim();
+      if (!trimmed) {
+        throw new Error("请输入要固定的出口 IP");
+      }
+      return setPlatformFixedEgressIP(platform.id, trimmed, fixedIPFallback, fixedIPEvictLeases);
+    },
+    onSuccess: async (resp) => {
+      if (platform) {
+        await Promise.all([
+          invalidatePlatform(platform.id),
+          queryClient.invalidateQueries({ queryKey: ["platform-fixed-egress-ip", platform.id] }),
+          queryClient.invalidateQueries({ queryKey: ["platform-leases", platform.id] }),
+          queryClient.invalidateQueries({ queryKey: ["platform-monitor"] }),
+        ]);
+      }
+      showToast(
+        "success",
+        t("已临时固定出口 IP：{{ip}}（可路由节点 {{count}}，释放租约 {{evicted}}）", {
+          ip: resp.fixed_egress_ip,
+          count: resp.routable_node_count,
+          evicted: resp.evicted_leases ?? 0,
+        }),
+      );
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
+
+  const clearFixedIPMutation = useMutation({
+    mutationFn: async () => {
+      if (!platform) {
+        throw new Error("平台不存在或已被删除");
+      }
+      return clearPlatformFixedEgressIP(platform.id);
+    },
+    onSuccess: async (resp) => {
+      if (platform) {
+        await Promise.all([
+          invalidatePlatform(platform.id),
+          queryClient.invalidateQueries({ queryKey: ["platform-fixed-egress-ip", platform.id] }),
+          queryClient.invalidateQueries({ queryKey: ["platform-monitor"] }),
+        ]);
+      }
+      setFixedIPInput("");
+      showToast(
+        "success",
+        t("已取消临时固定出口 IP（当前可路由节点 {{count}}）", { count: resp.routable_node_count }),
+      );
     },
     onError: (error) => {
       showToast("error", formatApiErrorMessage(error, t));
@@ -473,6 +555,15 @@ export function PlatformDetailPage() {
                   <span>{t("请求失败熔断")}</span>
                   <strong>{platform.passive_circuit_breaker_disabled ? t("已关闭") : t("已开启")}</strong>
                 </span>
+                {currentFixedIP ? (
+                  <span className="platform-fact">
+                    <span>{t("固定出口 IP")}</span>
+                    <strong>
+                      {currentFixedIP}
+                      {currentFixedFallbackActive ? ` (${t("已回退")})` : ""}
+                    </strong>
+                  </span>
+                ) : null}
               </div>
             </div>
           </Card>
@@ -528,6 +619,98 @@ export function PlatformDetailPage() {
                 aria-labelledby="platform-tab-config"
                 className="platform-detail-tabpanel"
               >
+                <div
+                  style={{
+                    border: "1px solid var(--border-subtle, #e2e8f0)",
+                    borderRadius: 10,
+                    padding: 16,
+                    marginBottom: 20,
+                    background: "var(--surface-subtle, rgba(148, 163, 184, 0.06))",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <h4 style={{ margin: 0 }}>{t("固定出口 IP")}</h4>
+                      {currentFixedIP ? (
+                        currentFixedFallbackActive ? (
+                          <Badge variant="danger">{t("已回退（固定 IP {{ip}} 暂无可用节点）", { ip: currentFixedIP })}</Badge>
+                        ) : (
+                          <Badge variant="warning">{t("已固定：{{ip}}", { ip: currentFixedIP })}</Badge>
+                        )
+                      ) : (
+                        <Badge variant="neutral">{t("未启用")}</Badge>
+                      )}
+                    </div>
+                    <div style={{ display: "inline-flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                        <Switch
+                          checked={fixedIPFallback}
+                          onChange={(e) => setFixedIPFallback(e.target.checked)}
+                        />
+                        <span>{t("失效时回退")}</span>
+                      </label>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                        <Switch
+                          checked={fixedIPEvictLeases}
+                          onChange={(e) => setFixedIPEvictLeases(e.target.checked)}
+                        />
+                        <span>{t("同时释放其他 IP 租约")}</span>
+                      </label>
+                    </div>
+                  </div>
+                  <p className="muted" style={{ margin: "0 0 12px", fontSize: 13 }}>
+                    {t("从当前平台可选节点中锁定固定出口 IP（不影响原有正则/地区规则）。开启「失效时回退」后，固定 IP 全部节点不可用时将自动回退到平台其余节点，恢复后自动切回。")}
+                  </p>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                    <Select
+                      style={{ flex: "1 1 260px", maxWidth: 420 }}
+                      value={fixedIPInput}
+                      onChange={(e) => setFixedIPInput(e.target.value)}
+                    >
+                      <option value="">{t("请选择当前平台内的出口 IP")}</option>
+                      {currentFixedIP && !candidateEgressIPs.some((item) => item.egress_ip === currentFixedIP) ? (
+                        <option value={currentFixedIP}>
+                          {currentFixedIP} ({t("当前已固定 · 暂无可用节点")})
+                        </option>
+                      ) : null}
+                      {candidateEgressIPs.map((item) => (
+                        <option key={item.egress_ip} value={item.egress_ip}>
+                          {item.egress_ip}
+                          {item.region ? ` [${item.region.toUpperCase()}]` : ""}
+                          {" · "}
+                          {t("{{count}} 个节点", { count: item.node_count })}
+                        </option>
+                      ))}
+                    </Select>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={fixedIPQuery.isFetching}
+                      onClick={() => fixedIPQuery.refetch()}
+                      title={t("刷新可选出口 IP 列表")}
+                    >
+                      <RefreshCw size={14} />
+                    </Button>
+                    <Button
+                      type="button"
+                      disabled={setFixedIPMutation.isPending || !fixedIPInput.trim()}
+                      onClick={() => setFixedIPMutation.mutate()}
+                    >
+                      {setFixedIPMutation.isPending ? t("应用中...") : t("应用固定 IP")}
+                    </Button>
+                    {currentFixedIP ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={clearFixedIPMutation.isPending}
+                        onClick={() => clearFixedIPMutation.mutate()}
+                      >
+                        {clearFixedIPMutation.isPending ? t("取消中...") : t("取消固定")}
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+
                 <div className="platform-drawer-section-head">
                   <h4>{t("平台配置")}</h4>
                   <p>{t("修改过滤策略与路由策略后点击保存。")}</p>

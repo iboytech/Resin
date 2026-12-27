@@ -1,0 +1,197 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/Resinat/Resin/internal/service"
+)
+
+func filterBlockedIPsByKeyword(items []service.BlockedIPItemResponse, rawKeyword string) []service.BlockedIPItemResponse {
+	keyword := strings.ToLower(strings.TrimSpace(rawKeyword))
+	if keyword == "" {
+		return items
+	}
+	filtered := make([]service.BlockedIPItemResponse, 0, len(items))
+	for _, item := range items {
+		if strings.Contains(strings.ToLower(item.Entry), keyword) {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered
+}
+
+// HandleListBlockedIPs handles GET /api/v1/blocked-ips.
+func HandleListBlockedIPs(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		items := cp.ListBlockedIPs()
+		items = filterBlockedIPsByKeyword(items, r.URL.Query().Get("keyword"))
+		pg, ok := parsePaginationOrWriteInvalid(w, r)
+		if !ok {
+			return
+		}
+		WritePage(w, http.StatusOK, items, pg)
+	}
+}
+
+// HandleAddBlockedIPs handles POST /api/v1/blocked-ips.
+func HandleAddBlockedIPs(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Items       []string `json:"items"`
+			EvictLeases *bool    `json:"evict_leases"`
+		}
+		if err := DecodeBody(r, &body); err != nil {
+			writeDecodeBodyError(w, err)
+			return
+		}
+		evict := true
+		if body.EvictLeases != nil {
+			evict = *body.EvictLeases
+		}
+		resp, err := cp.AddBlockedIPs(body.Items, evict)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, resp)
+	}
+}
+
+// HandleReplaceBlockedIPs handles PUT /api/v1/blocked-ips.
+func HandleReplaceBlockedIPs(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Items       []string `json:"items"`
+			EvictLeases *bool    `json:"evict_leases"`
+		}
+		if err := DecodeBody(r, &body); err != nil {
+			writeDecodeBodyError(w, err)
+			return
+		}
+		evict := true
+		if body.EvictLeases != nil {
+			evict = *body.EvictLeases
+		}
+		resp, err := cp.ReplaceBlockedIPs(body.Items, evict)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, resp)
+	}
+}
+
+// HandleDeleteBlockedIP handles DELETE /api/v1/blocked-ips/{entry...}.
+func HandleDeleteBlockedIP(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		entry := PathParam(r, "entry")
+		if strings.TrimSpace(entry) == "" {
+			writeInvalidArgument(w, "entry must be provided in path")
+			return
+		}
+		if err := cp.RemoveBlockedIP(entry); err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// HandleClearBlockedIPs handles POST /api/v1/blocked-ips/actions/clear.
+func HandleClearBlockedIPs(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := cp.ClearBlockedIPs(); err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// HandleListBlockedRegions handles GET /api/v1/blocked-regions.
+func HandleListBlockedRegions(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		items := cp.ListBlockedRegions()
+		WriteJSON(w, http.StatusOK, map[string]any{
+			"items": items,
+			"total": len(items),
+		})
+	}
+}
+
+// HandleReplaceBlockedRegions handles PUT /api/v1/blocked-regions.
+func HandleReplaceBlockedRegions(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Regions     []string `json:"regions"`
+			EvictLeases *bool    `json:"evict_leases"`
+		}
+		if err := DecodeBody(r, &body); err != nil {
+			writeDecodeBodyError(w, err)
+			return
+		}
+		evict := true
+		if body.EvictLeases != nil {
+			evict = *body.EvictLeases
+		}
+		resp, err := cp.ReplaceBlockedRegions(body.Regions, evict)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, resp)
+	}
+}
+
+// HandleGetPlatformFixedEgressIP handles GET /api/v1/platforms/{id}/fixed-egress-ip.
+func HandleGetPlatformFixedEgressIP(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := PathParam(r, "id")
+		resp, err := cp.GetPlatformFixedEgressIP(id)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, resp)
+	}
+}
+
+// HandleSetPlatformFixedEgressIP handles PUT /api/v1/platforms/{id}/fixed-egress-ip.
+func HandleSetPlatformFixedEgressIP(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := PathParam(r, "id")
+		var body struct {
+			FixedEgressIP     string `json:"fixed_egress_ip"`
+			FallbackOnFailure bool   `json:"fallback_on_failure"`
+			EvictLeases       *bool  `json:"evict_leases"`
+		}
+		if err := DecodeBody(r, &body); err != nil {
+			writeDecodeBodyError(w, err)
+			return
+		}
+		evict := true
+		if body.EvictLeases != nil {
+			evict = *body.EvictLeases
+		}
+		resp, err := cp.SetPlatformFixedEgressIP(id, body.FixedEgressIP, body.FallbackOnFailure, evict)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, resp)
+	}
+}
+
+// HandleClearPlatformFixedEgressIP handles DELETE /api/v1/platforms/{id}/fixed-egress-ip.
+func HandleClearPlatformFixedEgressIP(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := PathParam(r, "id")
+		resp, err := cp.SetPlatformFixedEgressIP(id, "", false, false)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, resp)
+	}
+}
