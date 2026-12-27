@@ -7,6 +7,7 @@ import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
 import { Input } from "../../components/ui/Input";
+import { OffsetPagination } from "../../components/ui/OffsetPagination";
 import { Select } from "../../components/ui/Select";
 import { Switch } from "../../components/ui/Switch";
 import { Textarea } from "../../components/ui/Textarea";
@@ -34,6 +35,7 @@ import type { BlockedIPItem, BlockedRegionItem, RiskCheckConfig, RiskCheckResult
 const EMPTY_ITEMS: BlockedIPItem[] = [];
 const EMPTY_REGIONS: BlockedRegionItem[] = [];
 const EMPTY_RISK_RESULTS: RiskCheckResult[] = [];
+const TABLE_PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
 const DEFAULT_RISK_CONFIG: RiskCheckConfig = {
   enabled: false,
@@ -68,6 +70,12 @@ export function BlockedIPsPage() {
 
   const [riskForm, setRiskForm] = useState<RiskCheckConfig>(DEFAULT_RISK_CONFIG);
   const [riskDirty, setRiskDirty] = useState(false);
+  const [riskHighOnly, setRiskHighOnly] = useState(true);
+
+  const [ipPage, setIpPage] = useState(0);
+  const [ipPageSize, setIpPageSize] = useState<number>(10);
+  const [riskPage, setRiskPage] = useState(0);
+  const [riskPageSize, setRiskPageSize] = useState<number>(10);
 
   const { toasts, showToast, dismissToast } = useToast();
   const queryClient = useQueryClient();
@@ -93,8 +101,8 @@ export function BlockedIPsPage() {
   });
 
   const riskResultsQuery = useQuery({
-    queryKey: ["risk-check-results"],
-    queryFn: () => listRiskCheckResults(true),
+    queryKey: ["risk-check-results", riskHighOnly],
+    queryFn: () => listRiskCheckResults(riskHighOnly),
     refetchInterval: 15_000,
   });
 
@@ -104,6 +112,20 @@ export function BlockedIPsPage() {
   const riskStatus = riskConfigQuery.data?.status;
   const riskResults = riskResultsQuery.data ?? EMPTY_RISK_RESULTS;
   const selectedProviderMeta = riskProviders.find((p) => p.id === riskForm.provider);
+
+  const ipTotalPages = Math.max(1, Math.ceil(items.length / ipPageSize));
+  const safeIpPage = Math.min(ipPage, ipTotalPages - 1);
+  const pagedItems = useMemo(
+    () => items.slice(safeIpPage * ipPageSize, (safeIpPage + 1) * ipPageSize),
+    [items, safeIpPage, ipPageSize],
+  );
+
+  const riskTotalPages = Math.max(1, Math.ceil(riskResults.length / riskPageSize));
+  const safeRiskPage = Math.min(riskPage, riskTotalPages - 1);
+  const pagedRiskResults = useMemo(
+    () => riskResults.slice(safeRiskPage * riskPageSize, (safeRiskPage + 1) * riskPageSize),
+    [riskResults, safeRiskPage, riskPageSize],
+  );
 
   const regionMatchCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -328,6 +350,13 @@ export function BlockedIPsPage() {
           </Badge>
         ),
       }),
+      columnHelper.accessor("region", {
+        header: () => t("国家/地区"),
+        cell: (info) => {
+          const code = info.getValue();
+          return code ? <span>{formatRegionLabel(code)}</span> : <span className="muted">-</span>;
+        },
+      }),
       columnHelper.accessor("matched_node_count", {
         header: () => t("当前命中节点"),
         cell: (info) => {
@@ -372,10 +401,28 @@ export function BlockedIPsPage() {
         ),
       }),
       columnHelper.accessor("country_code", {
-        header: () => t("实测地域"),
+        header: () => t("国家/地区"),
         cell: (info) => {
           const code = info.getValue();
           return code ? <span>{formatRegionLabel(code)}</span> : <span className="muted">-</span>;
+        },
+      }),
+      columnHelper.accessor("tags", {
+        header: () => t("属性"),
+        cell: (info) => {
+          const tags = info.getValue() ?? [];
+          if (!tags.length) {
+            return <span className="muted">-</span>;
+          }
+          return (
+            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+              {tags.map((tag) => (
+                <Badge key={tag} variant="neutral">
+                  {tag === "datacenter" ? t("机房") : tag === "residential" ? t("住宅") : tag === "proxy" ? t("代理") : tag}
+                </Badge>
+              ))}
+            </div>
+          );
         },
       }),
       columnHelper.accessor("provider", {
@@ -629,7 +676,21 @@ export function BlockedIPsPage() {
         </div>
 
         {items.length > 0 ? (
-          <DataTable data={items} columns={columns} getRowId={(row) => row.entry} />
+          <>
+            <DataTable data={pagedItems} columns={columns} getRowId={(row) => row.entry} />
+            <OffsetPagination
+              page={safeIpPage}
+              totalPages={ipTotalPages}
+              totalItems={items.length}
+              pageSize={ipPageSize}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={setIpPage}
+              onPageSizeChange={(next) => {
+                setIpPageSize(next);
+                setIpPage(0);
+              }}
+            />
+          </>
         ) : (
           <div className="empty-state">
             <Sparkles size={16} />
@@ -807,12 +868,24 @@ export function BlockedIPsPage() {
 
         {riskStatus ? (
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, fontSize: 13 }}>
-            <span className="muted">
-              {t("已缓存 {{cached}} 个 IP · 高风险 {{high}} 个", {
-                cached: riskStatus.cached_count,
-                high: riskStatus.high_risk_count,
-              })}
-            </span>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+              <span className="muted">
+                {t("已缓存 {{cached}} 个 IP · 高风险 {{high}} 个", {
+                  cached: riskStatus.cached_count,
+                  high: riskStatus.high_risk_count,
+                })}
+              </span>
+              <label className="subscription-switch-label" style={{ gap: 6 }}>
+                <Switch
+                  checked={riskHighOnly}
+                  onChange={(e) => {
+                    setRiskHighOnly(e.target.checked);
+                    setRiskPage(0);
+                  }}
+                />
+                <span>{t("仅看高风险")}</span>
+              </label>
+            </div>
             {riskStatus.last_scan_at ? (
               <span className="muted">
                 {t("最近扫描：{{time}}（新测 {{checked}}，自动拉黑 {{blocked}}）", {
@@ -826,7 +899,21 @@ export function BlockedIPsPage() {
         ) : null}
 
         {riskResults.length > 0 ? (
-          <DataTable data={riskResults} columns={riskColumns} getRowId={(row) => row.ip} />
+          <>
+            <DataTable data={pagedRiskResults} columns={riskColumns} getRowId={(row) => row.ip} />
+            <OffsetPagination
+              page={safeRiskPage}
+              totalPages={riskTotalPages}
+              totalItems={riskResults.length}
+              pageSize={riskPageSize}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={setRiskPage}
+              onPageSizeChange={(next) => {
+                setRiskPageSize(next);
+                setRiskPage(0);
+              }}
+            />
+          </>
         ) : (
           <div className="empty-state">
             <Sparkles size={16} />

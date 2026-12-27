@@ -19,6 +19,7 @@ import (
 type BlockedIPItemResponse struct {
 	Entry            string `json:"entry"`
 	IsCIDR           bool   `json:"is_cidr"`
+	Region           string `json:"region,omitempty"`
 	MatchedNodeCount int    `json:"matched_node_count"`
 }
 
@@ -85,9 +86,24 @@ func (s *ControlPlaneService) ListBlockedIPs() []BlockedIPItemResponse {
 
 	out := make([]BlockedIPItemResponse, len(entries))
 	for i, rule := range entries {
+		isCIDR := strings.Contains(rule, "/")
+		region := ""
+		if !isCIDR {
+			if s != nil && s.RiskScanner != nil {
+				if risk, ok := s.RiskScanner.Lookup(rule); ok && risk.CountryCode != "" {
+					region = risk.CountryCode
+				}
+			}
+			if region == "" && s != nil && s.GeoIP != nil {
+				if addr, err := netip.ParseAddr(rule); err == nil {
+					region = strings.ToLower(s.GeoIP.Lookup(addr))
+				}
+			}
+		}
 		out[i] = BlockedIPItemResponse{
 			Entry:            rule,
-			IsCIDR:           strings.Contains(rule, "/"),
+			IsCIDR:           isCIDR,
+			Region:           region,
 			MatchedNodeCount: counts[i],
 		}
 	}
@@ -458,10 +474,21 @@ func (s *ControlPlaneService) TriggerRiskCheckScan() (bool, error) {
 	return s.RiskScanner.TriggerScan(), nil
 }
 
-// ListRiskCheckResults returns cached risk scan entries.
+// ListRiskCheckResults returns cached risk scan entries, filling missing country codes from local GeoIP.
 func (s *ControlPlaneService) ListRiskCheckResults(highOnly bool) ([]riskcheck.Result, error) {
 	if s == nil || s.RiskScanner == nil {
 		return nil, notFound("risk scanner not initialized")
 	}
-	return s.RiskScanner.ListResults(highOnly), nil
+	items := s.RiskScanner.ListResults(highOnly)
+	for i := range items {
+		if len(items[i].Tags) == 0 {
+			items[i].Tags = riskcheck.NormalizeTags(items[i].IPType, items[i].IsProxy)
+		}
+		if items[i].CountryCode == "" && s.GeoIP != nil {
+			if addr, err := netip.ParseAddr(items[i].IP); err == nil {
+				items[i].CountryCode = strings.ToLower(s.GeoIP.Lookup(addr))
+			}
+		}
+	}
+	return items, nil
 }

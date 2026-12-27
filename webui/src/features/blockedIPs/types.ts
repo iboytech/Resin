@@ -1,6 +1,7 @@
 export type BlockedIPItem = {
   entry: string;
   is_cidr: boolean;
+  region?: string;
   matched_node_count: number;
 };
 
