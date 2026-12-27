@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { FileEdit, Plus, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-react";
+import { ExternalLink, FileEdit, Plus, RefreshCw, Search, Sparkles, Trash2, X } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -15,6 +15,7 @@ import { ToastContainer } from "../../components/ui/Toast";
 import { useToast } from "../../hooks/useToast";
 import { useI18n } from "../../i18n";
 import { formatApiErrorMessage } from "../../lib/error-message";
+import { buildIPLookupUrl, getIPLookupLabel, IP_LOOKUP_SITES } from "../../lib/ip-lookup";
 import { formatRelativeTime } from "../../lib/time";
 import { getAllRegions, getRegionName } from "../nodes/regions";
 import { listPlatforms } from "../platforms/api";
@@ -50,6 +51,7 @@ const DEFAULT_RISK_CONFIG: RiskCheckConfig = {
   scan_interval_minutes: 30,
   cache_ttl_hours: 168,
   max_cache_entries: 5000,
+  ip_lookup_site: "ipfinal",
 };
 
 function parseIPList(raw: string): string[] {
@@ -377,7 +379,26 @@ export function BlockedIPsPage() {
     return [
       columnHelper.accessor("entry", {
         header: () => t("出口 IP / CIDR"),
-        cell: (info) => <code style={{ fontWeight: 600 }}>{info.getValue()}</code>,
+        cell: (info) => {
+          const entry = info.getValue();
+          const url = buildIPLookupUrl(riskForm.ip_lookup_site, entry);
+          if (!url) {
+            return <code style={{ fontWeight: 600 }}>{entry}</code>;
+          }
+          const siteLabel = getIPLookupLabel(riskForm.ip_lookup_site);
+          return (
+            <a
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              title={t("在 {{site}} 查看详查报告", { site: siteLabel })}
+              style={{ color: "inherit", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
+            >
+              <code style={{ fontWeight: 600 }}>{entry}</code>
+              <ExternalLink size={12} style={{ opacity: 0.55, flexShrink: 0 }} />
+            </a>
+          );
+        },
       }),
       columnHelper.accessor("is_cidr", {
         header: () => t("类型"),
@@ -420,7 +441,7 @@ export function BlockedIPsPage() {
         },
       }),
     ];
-  }, [t, deleteMutation]);
+  }, [t, deleteMutation, riskForm.ip_lookup_site]);
 
   const riskColumns = useMemo(() => {
     const columnHelper = createColumnHelper<RiskCheckResult>();
@@ -429,15 +450,21 @@ export function BlockedIPsPage() {
         header: () => t("出口 IP / CIDR"),
         cell: (info) => {
           const ip = info.getValue();
+          const url = buildIPLookupUrl(riskForm.ip_lookup_site, ip);
+          if (!url) {
+            return <code style={{ fontWeight: 600 }}>{ip}</code>;
+          }
+          const siteLabel = getIPLookupLabel(riskForm.ip_lookup_site);
           return (
             <a
-              href={`https://ipfinal.com/ip?q=${encodeURIComponent(ip)}`}
+              href={url}
               target="_blank"
               rel="noreferrer"
-              title={t("在 ipfinal.com 查看详查报告")}
-              style={{ color: "inherit", textDecoration: "none" }}
+              title={t("在 {{site}} 查看详查报告", { site: siteLabel })}
+              style={{ color: "inherit", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
             >
               <code style={{ fontWeight: 600 }}>{ip}</code>
+              <ExternalLink size={12} style={{ opacity: 0.55, flexShrink: 0 }} />
             </a>
           );
         },
@@ -514,7 +541,7 @@ export function BlockedIPsPage() {
         },
       }),
     ];
-  }, [t, riskForm.threshold, quickBlockSingleMutation]);
+  }, [t, riskForm.threshold, riskForm.ip_lookup_site, quickBlockSingleMutation]);
 
   return (
     <section className="geoip-page" style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
@@ -914,6 +941,37 @@ export function BlockedIPsPage() {
           </div>
 
           <div className="field-group">
+            <label className="field-label" htmlFor="risk-ip-lookup-site">
+              {t("IP 详查外链")}
+            </label>
+            <Select
+              id="risk-ip-lookup-site"
+              value={riskForm.ip_lookup_site || "ipfinal"}
+              onChange={(e) => {
+                setRiskDirty(true);
+                setRiskForm((prev) => ({ ...prev, ip_lookup_site: e.target.value }));
+              }}
+            >
+              <option value="off">{t("关闭（不展示外链）")}</option>
+              {IP_LOOKUP_SITES.map((site) => (
+                <option key={site.id} value={site.id}>
+                  {site.label}
+                </option>
+              ))}
+            </Select>
+            <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+              {t("节点池与黑名单/风险结果列表点击 IP 时跳转的第三方详查站。")}
+            </p>
+          </div>
+
+          <div
+            style={{
+              gridColumn: "1 / -1",
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+              gap: 12,
+            }}
+          >
             <div className="subscription-switch-item">
               <label className="subscription-switch-label" htmlFor="risk-enabled">
                 <span>{t("启用定时自动扫描")}</span>
@@ -927,9 +985,7 @@ export function BlockedIPsPage() {
                 }}
               />
             </div>
-          </div>
 
-          <div className="field-group">
             <div className="subscription-switch-item">
               <label className="subscription-switch-label" htmlFor="risk-auto-block">
                 <span>{t("命中阈值自动拉黑")}</span>
@@ -943,9 +999,7 @@ export function BlockedIPsPage() {
                 }}
               />
             </div>
-          </div>
 
-          <div className="field-group">
             <div className="subscription-switch-item">
               <label className="subscription-switch-label" htmlFor="risk-evict-leases">
                 <span>{t("拉黑时释放旧租约")}</span>
@@ -959,9 +1013,7 @@ export function BlockedIPsPage() {
                 }}
               />
             </div>
-          </div>
 
-          <div className="field-group">
             <div className="subscription-switch-item">
               <label className="subscription-switch-label" htmlFor="risk-proxy-on-limit">
                 <span>{t("限流时走代理池换 IP")}</span>

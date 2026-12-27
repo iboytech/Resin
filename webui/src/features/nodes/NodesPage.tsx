@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { AlertTriangle, Eraser, Globe, RefreshCw, Sparkles, X, Zap } from "lucide-react";
+import { AlertTriangle, Eraser, ExternalLink, Globe, RefreshCw, Sparkles, X, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useLocation } from "react-router-dom";
 import { Badge } from "../../components/ui/Badge";
@@ -14,10 +14,12 @@ import { ToastContainer } from "../../components/ui/Toast";
 import { useToast } from "../../hooks/useToast";
 import { useI18n } from "../../i18n";
 import { formatApiErrorMessage } from "../../lib/error-message";
+import { buildIPLookupUrl, getIPLookupLabel } from "../../lib/ip-lookup";
 import { readPageSize, savePageSize } from "../../lib/page-size";
 import { formatDateTime, formatRelativeTime } from "../../lib/time";
 import { listPlatforms } from "../platforms/api";
 import type { Platform } from "../platforms/types";
+import { getRiskCheckConfig } from "../blockedIPs/api";
 import { listSubscriptions } from "../subscriptions/api";
 import { getNode, listNodes, probeEgress, probeLatency } from "./api";
 import type { NodeSummary } from "./types";
@@ -308,6 +310,13 @@ export function NodesPage() {
     },
     staleTime: 60_000,
   });
+
+  const riskConfigQuery = useQuery({
+    queryKey: ["risk-check-config"],
+    queryFn: () => getRiskCheckConfig(),
+    staleTime: 60_000,
+  });
+  const ipLookupSite = riskConfigQuery.data?.config?.ip_lookup_site ?? "ipfinal";
   const subscriptions = subscriptionsQuery.data ?? [];
 
   const nodesQuery = useQuery({
@@ -571,16 +580,26 @@ export function NodesPage() {
         if (!val) {
           return <span className="muted">-</span>;
         }
+        const url = buildIPLookupUrl(ipLookupSite, val);
+        if (!url) {
+          return (
+            <div style={{ maxWidth: "120px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={val}>
+              {val}
+            </div>
+          );
+        }
+        const siteLabel = getIPLookupLabel(ipLookupSite);
         return (
-          <div style={{ maxWidth: "120px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={`${val} · ${t("点击查看 ipfinal.com 报告")}`}>
+          <div style={{ maxWidth: "140px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={`${val} · ${t("在 {{site}} 查看详查报告", { site: siteLabel })}`}>
             <a
-              href={`https://ipfinal.com/ip?q=${encodeURIComponent(val)}`}
+              href={url}
               target="_blank"
               rel="noreferrer"
               onClick={(e) => e.stopPropagation()}
-              style={{ color: "inherit", textDecoration: "none" }}
+              style={{ color: "inherit", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
             >
-              {val}
+              <span>{val}</span>
+              <ExternalLink size={12} style={{ opacity: 0.55, flexShrink: 0 }} />
             </a>
           </div>
         );

@@ -31,6 +31,7 @@ type Config struct {
 	ScanIntervalMinutes int    `json:"scan_interval_minutes"` // default 30
 	CacheTTLHours       int    `json:"cache_ttl_hours"`       // default 168 (7 days)
 	MaxCacheEntries     int    `json:"max_cache_entries"`     // default 5000
+	IPLookupSite        string `json:"ip_lookup_site"`        // off | ipfinal | ippure | netcoffee
 }
 
 // DefaultConfig returns conservative defaults (disabled until opted in).
@@ -47,6 +48,7 @@ func DefaultConfig() Config {
 		ScanIntervalMinutes: 30,
 		CacheTTLHours:       168,
 		MaxCacheEntries:     5000,
+		IPLookupSite:        "ipfinal",
 	}
 }
 
@@ -83,6 +85,14 @@ func (c Config) Normalize() (Config, error) {
 	}
 	c.APIKey = strings.TrimSpace(c.APIKey)
 	c.ProxyPlatformID = strings.TrimSpace(c.ProxyPlatformID)
+	c.IPLookupSite = strings.ToLower(strings.TrimSpace(c.IPLookupSite))
+	switch c.IPLookupSite {
+	case "":
+		c.IPLookupSite = "ipfinal"
+	case "off", "ipfinal", "ippure", "netcoffee":
+	default:
+		c.IPLookupSite = "ipfinal"
+	}
 	return c, nil
 }
 
