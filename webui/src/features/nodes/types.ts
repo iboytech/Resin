@@ -22,6 +22,7 @@ export type NodeSummary = {
   globally_allowed?: boolean;
   globally_blocked?: boolean;
   blocked_reason?: string;
+  routable_platform_ids?: string[];
   ip_risk_score?: number;
   ip_risk_level?: string;
   ip_risk_region?: string;

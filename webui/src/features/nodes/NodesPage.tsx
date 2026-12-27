@@ -1284,16 +1284,27 @@ export function NodesPage() {
                           </p>
                         </div>
                         <Button
-                          variant="danger"
+                          variant="secondary"
                           onClick={() => quickBlockMutation.mutate(detailNode.egress_ip!)}
                           disabled={quickBlockMutation.isPending || detailNode.globally_blocked}
                         >
                           {detailNode.globally_blocked ? t("已拉黑") : t("加入黑名单")}
                         </Button>
                       </div>
-                      {platforms.length > 0 ? (() => {
+                      {(() => {
+                        const allowedPlatformIds = new Set(detailNode.routable_platform_ids ?? []);
+                        const eligiblePlatforms = platforms.filter((pf) => allowedPlatformIds.has(pf.id));
+                        if (eligiblePlatforms.length === 0) {
+                          return null;
+                        }
                         const effectivePlatformId =
-                          drawerPinPlatformId || activeFilters.platform_id || platforms[0]?.id || "";
+                          (drawerPinPlatformId && eligiblePlatforms.some((pf) => pf.id === drawerPinPlatformId)
+                            ? drawerPinPlatformId
+                            : "") ||
+                          (activeFilters.platform_id && eligiblePlatforms.some((pf) => pf.id === activeFilters.platform_id)
+                            ? activeFilters.platform_id
+                            : "") ||
+                          eligiblePlatforms[0].id;
                         return (
                           <div className="platform-op-item">
                             <div className="platform-op-copy">
@@ -1302,13 +1313,13 @@ export function NodesPage() {
                                 {t("将 {{ip}} 设为所选平台的固定出口 IP，并自动释放该平台旧租约。", { ip: detailNode.egress_ip })}
                               </p>
                             </div>
-                            <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "nowrap" }}>
                               <Select
-                                style={{ minWidth: 150 }}
+                                style={{ minWidth: 130 }}
                                 value={effectivePlatformId}
                                 onChange={(e) => setDrawerPinPlatformId(e.target.value)}
                               >
-                                {platforms.map((pf) => (
+                                {eligiblePlatforms.map((pf) => (
                                   <option key={pf.id} value={pf.id}>
                                     {pf.name}
                                   </option>
@@ -1329,7 +1340,7 @@ export function NodesPage() {
                             </div>
                           </div>
                         );
-                      })() : null}
+                      })()}
                     </>
                   ) : null}
                 </div>

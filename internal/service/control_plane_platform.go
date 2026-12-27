@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -606,6 +607,7 @@ type NodeSummary struct {
 	GloballyAllowed                  bool      `json:"globally_allowed"`
 	GloballyBlocked                  bool      `json:"globally_blocked"`
 	BlockedReason                    string    `json:"blocked_reason,omitempty"`
+	RoutablePlatformIDs              []string  `json:"routable_platform_ids,omitempty"`
 	IPRiskScore                      *int      `json:"ip_risk_score,omitempty"`
 	IPRiskLevel                      string    `json:"ip_risk_level,omitempty"`
 	IPRiskRegion                     string    `json:"ip_risk_region,omitempty"`
@@ -646,6 +648,17 @@ func (s *ControlPlaneService) nodeEntryToSummary(h node.Hash, entry *node.NodeEn
 	if s != nil && s.Pool != nil {
 		ns.Enabled = !s.Pool.IsNodeDisabled(h)
 		ns.DisplayTag = s.Pool.ResolveNodeDisplayTag(h)
+		var platIDs []string
+		s.Pool.RangePlatforms(func(plat *platform.Platform) bool {
+			if plat != nil && plat.View().Contains(h) {
+				platIDs = append(platIDs, plat.ID)
+			}
+			return true
+		})
+		if len(platIDs) > 0 {
+			sort.Strings(platIDs)
+			ns.RoutablePlatformIDs = platIDs
+		}
 	}
 	if ns.ChainProxy {
 		if ptr := entry.Outbound.Load(); ptr != nil {
