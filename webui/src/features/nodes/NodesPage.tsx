@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { AlertTriangle, Eraser, ExternalLink, Globe, RefreshCw, Sparkles, X, Zap } from "lucide-react";
+import { AlertTriangle, Ban, Eraser, ExternalLink, Globe, Pin, RefreshCw, ShieldCheck, Sparkles, X, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useLocation } from "react-router-dom";
 import { Badge } from "../../components/ui/Badge";
@@ -17,9 +17,9 @@ import { formatApiErrorMessage } from "../../lib/error-message";
 import { buildIPLookupUrl, getIPLookupLabel } from "../../lib/ip-lookup";
 import { readPageSize, savePageSize } from "../../lib/page-size";
 import { formatDateTime, formatRelativeTime } from "../../lib/time";
-import { listPlatforms } from "../platforms/api";
+import { listPlatforms, setPlatformFixedEgressIP } from "../platforms/api";
 import type { Platform } from "../platforms/types";
-import { getRiskCheckConfig } from "../blockedIPs/api";
+import { addAllowedIPs, addBlockedIPs, getRiskCheckConfig } from "../blockedIPs/api";
 import { listSubscriptions } from "../subscriptions/api";
 import { getNode, listNodes, probeEgress, probeLatency } from "./api";
 import type { NodeSummary } from "./types";
@@ -318,6 +318,52 @@ export function NodesPage() {
   });
   const ipLookupSite = riskConfigQuery.data?.config?.ip_lookup_site ?? "ipfinal";
   const ipLookupCustomUrl = riskConfigQuery.data?.config?.ip_lookup_custom_url ?? "";
+
+  const quickAllowMutation = useMutation({
+    mutationFn: (ip: string) => addAllowedIPs([ip]),
+    onSuccess: async (_resp, ip) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["nodes"] }),
+        queryClient.invalidateQueries({ queryKey: ["allowed-ips"] }),
+        queryClient.invalidateQueries({ queryKey: ["blocked-ips"] }),
+        queryClient.invalidateQueries({ queryKey: ["platforms"] }),
+      ]);
+      showToast("success", t("已将 {{ip}} 加入白名单", { ip }));
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
+
+  const quickBlockMutation = useMutation({
+    mutationFn: (ip: string) => addBlockedIPs([ip], true),
+    onSuccess: async (_resp, ip) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["nodes"] }),
+        queryClient.invalidateQueries({ queryKey: ["blocked-ips"] }),
+        queryClient.invalidateQueries({ queryKey: ["platforms"] }),
+      ]);
+      showToast("success", t("已将 {{ip}} 加入全局黑名单", { ip }));
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
+
+  const quickPinMutation = useMutation({
+    mutationFn: ({ platformId, ip }: { platformId: string; ip: string }) =>
+      setPlatformFixedEgressIP(platformId, ip, false, true),
+    onSuccess: async (_resp, { ip }) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["platforms"] }),
+        queryClient.invalidateQueries({ queryKey: ["platform-fixed-egress-ip"] }),
+      ]);
+      showToast("success", t("已将 {{ip}} 设为当前平台固定出口 IP", { ip }));
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
   const subscriptions = subscriptionsQuery.data ?? [];
 
   const nodesQuery = useQuery({
@@ -698,6 +744,16 @@ export function NodesPage() {
           ) : (
             <Badge variant="success">{t("健康")}</Badge>
           );
+        if (node.globally_allowed) {
+          return (
+            <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+              {statusBadge}
+              <Badge variant="success" title={t("命中全局白名单，跳过黑名单与风险自动拉黑")}>
+                {t("已加白")}
+              </Badge>
+            </div>
+          );
+        }
         if (!node.globally_blocked) {
           return statusBadge;
         }
@@ -759,6 +815,44 @@ export function NodesPage() {
             >
               <Zap size={14} />
             </Button>
+            {node.egress_ip ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title={t("加白此出口 IP")}
+                  onClick={() => quickAllowMutation.mutate(node.egress_ip!)}
+                  disabled={quickAllowMutation.isPending || node.globally_allowed}
+                >
+                  <ShieldCheck size={14} />
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title={t("拉黑此出口 IP")}
+                  onClick={() => quickBlockMutation.mutate(node.egress_ip!)}
+                  disabled={quickBlockMutation.isPending || node.globally_blocked}
+                >
+                  <Ban size={14} />
+                </Button>
+                {activeFilters.platform_id ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title={t("设为当前平台固定出口 IP")}
+                    onClick={() =>
+                      quickPinMutation.mutate({
+                        platformId: activeFilters.platform_id!,
+                        ip: node.egress_ip!,
+                      })
+                    }
+                    disabled={quickPinMutation.isPending}
+                  >
+                    <Pin size={14} />
+                  </Button>
+                ) : null}
+              </>
+            ) : null}
           </div>
         );
       },

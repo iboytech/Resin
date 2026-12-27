@@ -110,6 +110,65 @@ func HandleClearBlockedIPs(cp *service.ControlPlaneService) http.HandlerFunc {
 	}
 }
 
+// HandleListAllowedIPs handles GET /api/v1/allowed-ips.
+func HandleListAllowedIPs(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		items := cp.ListAllowedIPs()
+		items = filterBlockedIPsByKeyword(items, r.URL.Query().Get("keyword"))
+		pg, ok := parsePaginationOrWriteInvalid(w, r)
+		if !ok {
+			return
+		}
+		WritePage(w, http.StatusOK, items, pg)
+	}
+}
+
+// HandleAddAllowedIPs handles POST /api/v1/allowed-ips.
+func HandleAddAllowedIPs(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Items []string `json:"items"`
+		}
+		if err := DecodeBody(r, &body); err != nil {
+			writeDecodeBodyError(w, err)
+			return
+		}
+		resp, err := cp.AddAllowedIPs(body.Items)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, resp)
+	}
+}
+
+// HandleDeleteAllowedIP handles DELETE /api/v1/allowed-ips/{entry...}.
+func HandleDeleteAllowedIP(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		entry := PathParam(r, "entry")
+		if strings.TrimSpace(entry) == "" {
+			writeInvalidArgument(w, "entry must be provided in path")
+			return
+		}
+		if err := cp.RemoveAllowedIP(entry); err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// HandleClearAllowedIPs handles POST /api/v1/allowed-ips/actions/clear.
+func HandleClearAllowedIPs(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := cp.ClearAllowedIPs(); err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 // HandleListBlockedRegions handles GET /api/v1/blocked-regions.
 func HandleListBlockedRegions(cp *service.ControlPlaneService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

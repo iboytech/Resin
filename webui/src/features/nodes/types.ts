@@ -19,6 +19,7 @@ export type NodeSummary = {
   egress_ip?: string;
   reference_latency_ms?: number;
   region?: string;
+  globally_allowed?: boolean;
   globally_blocked?: boolean;
   blocked_reason?: string;
   ip_risk_score?: number;

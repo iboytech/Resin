@@ -76,6 +76,7 @@ export function PlatformDetailPage() {
   const [leaseSearch, setLeaseSearch] = useState("");
   const [debouncedLeaseSearch, setDebouncedLeaseSearch] = useState("");
   const [fixedIPInput, setFixedIPInput] = useState("");
+  const [fixedIPSearch, setFixedIPSearch] = useState("");
   const [fixedIPFallback, setFixedIPFallback] = useState(false);
   const { toasts, showToast, dismissToast } = useToast();
   const queryClient = useQueryClient();
@@ -674,26 +675,50 @@ export function PlatformDetailPage() {
                         <Badge variant="danger">{t("已回退")}</Badge>
                       ) : null}
                     </label>
-                    <Select
-                      id="detail-edit-fixed-egress-ip"
-                      value={fixedIPInput}
-                      onChange={(e) => setFixedIPInput(e.target.value)}
-                    >
-                      <option value="">{t("不固定（使用全部可用节点）")}</option>
-                      {currentFixedIP && !candidateEgressIPs.some((item) => item.egress_ip === currentFixedIP) ? (
-                        <option value={currentFixedIP}>
-                          {currentFixedIP} ({t("当前已固定 · 暂无可用节点")})
-                        </option>
-                      ) : null}
-                      {candidateEgressIPs.map((item) => (
-                        <option key={item.egress_ip} value={item.egress_ip}>
-                          {item.egress_ip}
-                          {item.region ? ` [${item.region.toUpperCase()}]` : ""}
-                          {" · "}
-                          {t("{{count}} 个节点", { count: item.node_count })}
-                        </option>
-                      ))}
-                    </Select>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                      <Input
+                        value={fixedIPSearch}
+                        onChange={(e) => setFixedIPSearch(e.target.value)}
+                        placeholder={t("搜索候选出口 IP 或地区代码")}
+                      />
+                      <Select
+                        id="detail-edit-fixed-egress-ip"
+                        value={fixedIPInput}
+                        onChange={(e) => setFixedIPInput(e.target.value)}
+                      >
+                        <option value="">{t("不固定（使用全部可用节点）")}</option>
+                        {currentFixedIP && !candidateEgressIPs.some((item) => item.egress_ip === currentFixedIP) ? (
+                          <option value={currentFixedIP}>
+                            {currentFixedIP} ({t("当前已固定 · 暂无可用节点")})
+                          </option>
+                        ) : null}
+                        {candidateEgressIPs
+                          .filter((item) => {
+                            const q = fixedIPSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              item.egress_ip.toLowerCase().includes(q) ||
+                              (item.region || "").toLowerCase().includes(q)
+                            );
+                          })
+                          .map((item) => {
+                            const regionUpper = (item.region || "").toUpperCase();
+                            const flag =
+                              regionUpper.length === 2 && /^[A-Z]{2}$/.test(regionUpper)
+                                ? String.fromCodePoint(...[...regionUpper].map((c) => c.charCodeAt(0) + 127397)) + " "
+                                : "";
+                            return (
+                              <option key={item.egress_ip} value={item.egress_ip}>
+                                {flag}
+                                {item.egress_ip}
+                                {regionUpper ? ` [${regionUpper}]` : ""}
+                                {" · "}
+                                {t("{{count}} 个节点", { count: item.node_count })}
+                              </option>
+                            );
+                          })}
+                      </Select>
+                    </div>
                     <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
                       {t("可选。留空则按平台全部可用节点正常分配；切换或清空后点击保存生效并自动释放旧租约。")}
                     </p>

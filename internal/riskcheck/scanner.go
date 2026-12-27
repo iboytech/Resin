@@ -166,6 +166,9 @@ func (s *Scanner) UpdateConfig(next Config) (Config, error) {
 	var toBlock []string
 	if norm.AutoBlock && s.hooks.BlockIPs != nil {
 		for ipStr, item := range s.cache {
+			if addr, parseErr := netip.ParseAddr(ipStr); parseErr == nil && platform.IsEgressIPAllowed(addr) {
+				continue
+			}
 			if item.Score >= norm.Threshold && !item.AutoBlocked {
 				toBlock = append(toBlock, ipStr)
 			}
@@ -329,7 +332,7 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 			continue
 		}
 		u := addr.Unmap()
-		if platform.IsEgressIPBlocked(u) {
+		if platform.IsEgressIPAllowed(u) || platform.IsEgressIPBlocked(u) {
 			continue
 		}
 		uniqueIPs[u.String()] = u
@@ -477,7 +480,9 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 			continue
 		}
 		checked++
-		if cfg.AutoBlock && res.Score >= cfg.Threshold && s.hooks.BlockIPs != nil {
+		parsedAddr, parseErr := netip.ParseAddr(ipStr)
+		isAllowed := parseErr == nil && platform.IsEgressIPAllowed(parsedAddr)
+		if !isAllowed && cfg.AutoBlock && res.Score >= cfg.Threshold && s.hooks.BlockIPs != nil {
 			if n, blockErr := s.hooks.BlockIPs([]string{ipStr}, cfg.EvictLeases); blockErr != nil {
 				lastErr = blockErr.Error()
 				log.Printf("[risk-check] auto-block %s failed: %v", ipStr, blockErr)

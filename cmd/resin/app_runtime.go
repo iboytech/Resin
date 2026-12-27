@@ -273,6 +273,10 @@ func (a *resinApp) bootstrapFromPersistence(engine *state.StateEngine) error {
 	if _, err := platform.LoadBlockedRegionsFile(blockedRegionsPath); err != nil {
 		log.Printf("Warning: load blocked regions (%s): %v", blockedRegionsPath, err)
 	}
+	allowedIPsPath := filepath.Join(a.envCfg.StateDir, "allowed-ips.txt")
+	if _, err := platform.LoadAllowedIPsFile(allowedIPsPath); err != nil {
+		log.Printf("Warning: load allowed egress IPs (%s): %v", allowedIPsPath, err)
+	}
 	fixedIPsPath := filepath.Join(a.envCfg.StateDir, "platform-fixed-ips.json")
 	if err := platform.SetPlatformFixedIPsFilePath(fixedIPsPath); err != nil {
 		log.Printf("Warning: load platform fixed egress IPs (%s): %v", fixedIPsPath, err)

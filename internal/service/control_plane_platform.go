@@ -603,6 +603,7 @@ type NodeSummary struct {
 	FailureCount                     int       `json:"failure_count"`
 	EgressIP                         string    `json:"egress_ip,omitempty"`
 	Region                           string    `json:"region,omitempty"`
+	GloballyAllowed                  bool      `json:"globally_allowed"`
 	GloballyBlocked                  bool      `json:"globally_blocked"`
 	BlockedReason                    string    `json:"blocked_reason,omitempty"`
 	IPRiskScore                      *int      `json:"ip_risk_score,omitempty"`
@@ -672,16 +673,19 @@ func (s *ControlPlaneService) nodeEntryToSummary(h node.Hash, entry *node.NodeEn
 		if s.GeoIP != nil {
 			ns.Region = entry.GetRegion(s.GeoIP.Lookup)
 		}
-		ipBlocked := platform.IsEgressIPBlocked(egressIP)
-		regionBlocked := platform.HasBlockedRegions() && platform.IsRegionBlocked(ns.Region)
-		if ipBlocked || regionBlocked {
-			ns.GloballyBlocked = true
-			if ipBlocked && regionBlocked {
-				ns.BlockedReason = "ip,region"
-			} else if ipBlocked {
-				ns.BlockedReason = "ip"
-			} else {
-				ns.BlockedReason = "region"
+		ns.GloballyAllowed = platform.IsEgressIPAllowed(egressIP)
+		if !ns.GloballyAllowed {
+			ipBlocked := platform.IsEgressIPBlocked(egressIP)
+			regionBlocked := platform.HasBlockedRegions() && platform.IsRegionBlocked(ns.Region)
+			if ipBlocked || regionBlocked {
+				ns.GloballyBlocked = true
+				if ipBlocked && regionBlocked {
+					ns.BlockedReason = "ip,region"
+				} else if ipBlocked {
+					ns.BlockedReason = "ip"
+				} else {
+					ns.BlockedReason = "region"
+				}
 			}
 		}
 		if s != nil && s.RiskScanner != nil {

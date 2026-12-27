@@ -20,10 +20,14 @@ import { formatRelativeTime } from "../../lib/time";
 import { getAllRegions, getRegionName } from "../nodes/regions";
 import { listPlatforms } from "../platforms/api";
 import {
+  addAllowedIPs,
   addBlockedIPs,
+  clearAllowedIPs,
   clearBlockedIPs,
+  deleteAllowedIP,
   deleteBlockedIP,
   getRiskCheckConfig,
+  listAllowedIPs,
   listBlockedIPs,
   listBlockedRegions,
   listRiskCheckResults,
@@ -72,6 +76,7 @@ export function BlockedIPsPage() {
 
   const [selectedRegions, setSelectedRegions] = useState<string[]>([]);
   const [regionPickerCode, setRegionPickerCode] = useState("");
+  const [regionSearch, setRegionSearch] = useState("");
   const [regionEvictLeases, setRegionEvictLeases] = useState(true);
   const [regionDirty, setRegionDirty] = useState(false);
 
@@ -83,9 +88,14 @@ export function BlockedIPsPage() {
   });
   const [riskDirty, setRiskDirty] = useState(false);
   const [riskHighOnly, setRiskHighOnly] = useState(true);
+  const [riskSearch, setRiskSearch] = useState("");
 
   const [ipPage, setIpPage] = useState(0);
   const [ipPageSize, setIpPageSize] = useState<number>(10);
+  const [allowedSearch, setAllowedSearch] = useState("");
+  const [allowedQuickInput, setAllowedQuickInput] = useState("");
+  const [allowedPage, setAllowedPage] = useState(0);
+  const [allowedPageSize, setAllowedPageSize] = useState<number>(10);
   const [riskPage, setRiskPage] = useState(0);
   const [riskPageSize, setRiskPageSize] = useState<number>(10);
 
@@ -93,10 +103,31 @@ export function BlockedIPsPage() {
   const queryClient = useQueryClient();
 
   const allRegions = useMemo(() => getAllRegions(), []);
+  const filteredRegions = useMemo(() => {
+    const q = regionSearch.trim().toLowerCase();
+    if (!q) {
+      return allRegions;
+    }
+    return allRegions.filter(
+      (opt) => opt.code.toLowerCase().includes(q) || opt.name.toLowerCase().includes(q),
+    );
+  }, [allRegions, regionSearch]);
 
   const listQuery = useQuery({
     queryKey: ["blocked-ips", search],
     queryFn: () => listBlockedIPs(search),
+    refetchInterval: 30_000,
+  });
+
+  const allowedQuery = useQuery({
+    queryKey: ["allowed-ips", allowedSearch],
+    queryFn: () => listAllowedIPs(allowedSearch),
+    refetchInterval: 30_000,
+  });
+
+  const allAllowedQuery = useQuery({
+    queryKey: ["allowed-ips", "all"],
+    queryFn: () => listAllowedIPs(""),
     refetchInterval: 30_000,
   });
 
@@ -126,6 +157,14 @@ export function BlockedIPsPage() {
   const availablePlatforms = platformsQuery.data?.items ?? [];
 
   const items = listQuery.data ?? EMPTY_ITEMS;
+  const allowedItems = allowedQuery.data ?? EMPTY_ITEMS;
+  const allowedSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const item of allAllowedQuery.data ?? EMPTY_ITEMS) {
+      s.add(item.entry);
+    }
+    return s;
+  }, [allAllowedQuery.data]);
   const serverRegions = regionsQuery.data ?? EMPTY_REGIONS;
   const riskProviders = riskConfigQuery.data?.providers ?? [];
   const riskStatus = riskConfigQuery.data?.status;
@@ -139,11 +178,31 @@ export function BlockedIPsPage() {
     [items, safeIpPage, ipPageSize],
   );
 
-  const riskTotalPages = Math.max(1, Math.ceil(riskResults.length / riskPageSize));
+  const allowedTotalPages = Math.max(1, Math.ceil(allowedItems.length / allowedPageSize));
+  const safeAllowedPage = Math.min(allowedPage, allowedTotalPages - 1);
+  const pagedAllowedItems = useMemo(
+    () => allowedItems.slice(safeAllowedPage * allowedPageSize, (safeAllowedPage + 1) * allowedPageSize),
+    [allowedItems, safeAllowedPage, allowedPageSize],
+  );
+
+  const filteredRiskResults = useMemo(() => {
+    const q = riskSearch.trim().toLowerCase();
+    if (!q) {
+      return riskResults;
+    }
+    return riskResults.filter((item) => {
+      if (item.ip.toLowerCase().includes(q)) return true;
+      if ((item.country_code || "").toLowerCase().includes(q)) return true;
+      if ((item.blacklists ?? []).some((b) => b.toLowerCase().includes(q))) return true;
+      return false;
+    });
+  }, [riskResults, riskSearch]);
+
+  const riskTotalPages = Math.max(1, Math.ceil(filteredRiskResults.length / riskPageSize));
   const safeRiskPage = Math.min(riskPage, riskTotalPages - 1);
   const pagedRiskResults = useMemo(
-    () => riskResults.slice(safeRiskPage * riskPageSize, (safeRiskPage + 1) * riskPageSize),
-    [riskResults, safeRiskPage, riskPageSize],
+    () => filteredRiskResults.slice(safeRiskPage * riskPageSize, (safeRiskPage + 1) * riskPageSize),
+    [filteredRiskResults, safeRiskPage, riskPageSize],
   );
 
   const regionMatchCounts = useMemo(() => {
@@ -175,10 +234,12 @@ export function BlockedIPsPage() {
   const invalidateAll = useCallback(async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["blocked-ips"] }),
+      queryClient.invalidateQueries({ queryKey: ["allowed-ips"] }),
       queryClient.invalidateQueries({ queryKey: ["blocked-regions"] }),
       queryClient.invalidateQueries({ queryKey: ["risk-check-config"] }),
       queryClient.invalidateQueries({ queryKey: ["risk-check-results"] }),
       queryClient.invalidateQueries({ queryKey: ["platforms"] }),
+      queryClient.invalidateQueries({ queryKey: ["nodes"] }),
     ]);
   }, [queryClient]);
 
@@ -233,6 +294,57 @@ export function BlockedIPsPage() {
           evicted: resp.evicted_leases,
         }),
       );
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
+
+  const addAllowedMutation = useMutation({
+    mutationFn: async () => {
+      const parsed = parseIPList(allowedQuickInput);
+      if (parsed.length === 0) {
+        throw new Error(t("请至少输入一个有效的 IP 或 CIDR"));
+      }
+      return addAllowedIPs(parsed);
+    },
+    onSuccess: async (resp) => {
+      setAllowedQuickInput("");
+      await invalidateAll();
+      showToast("success", t("已加入白名单（共 {{total}} 条）", { total: resp.total }));
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
+
+  const quickAllowSingleMutation = useMutation({
+    mutationFn: async (entry: string) => addAllowedIPs([entry]),
+    onSuccess: async (resp) => {
+      await invalidateAll();
+      showToast("success", t("已加入白名单（共 {{total}} 条）", { total: resp.total }));
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
+
+  const deleteAllowedMutation = useMutation({
+    mutationFn: async (entry: string) => deleteAllowedIP(entry),
+    onSuccess: async () => {
+      await invalidateAll();
+      showToast("success", t("已移出白名单"));
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
+
+  const clearAllowedMutation = useMutation({
+    mutationFn: async () => clearAllowedIPs(),
+    onSuccess: async () => {
+      await invalidateAll();
+      showToast("success", t("已清空全部白名单 IP"));
     },
     onError: (error) => {
       showToast("error", formatApiErrorMessage(error, t));
@@ -349,10 +461,20 @@ export function BlockedIPsPage() {
     setRegionPickerCode("");
   };
 
+  const regionCodeToFlag = (code: string) => {
+    const upper = code.trim().toUpperCase();
+    if (upper.length !== 2 || !/^[A-Z]{2}$/.test(upper)) {
+      return "";
+    }
+    return String.fromCodePoint(...[...upper].map((c) => c.charCodeAt(0) + 127397));
+  };
+
   const formatRegionLabel = (code: string) => {
     const upper = code.toUpperCase();
+    const flag = regionCodeToFlag(upper);
     const name = getRegionName(upper);
-    return name ? `${upper} (${name})` : upper;
+    const base = name ? `${upper} (${name})` : upper;
+    return flag ? `${flag} ${base}` : base;
   };
 
   const handleQuickSubmit = (e: FormEvent) => {
@@ -429,11 +551,90 @@ export function BlockedIPsPage() {
         cell: (info) => {
           const entry = info.row.original.entry;
           return (
+            <div style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={quickAllowSingleMutation.isPending}
+                onClick={() => quickAllowSingleMutation.mutate(entry)}
+              >
+                {t("加白")}
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={deleteMutation.isPending}
+                onClick={() => deleteMutation.mutate(entry)}
+              >
+                <Trash2 size={14} />
+                {t("移出")}
+              </Button>
+            </div>
+          );
+        },
+      }),
+    ];
+  }, [t, deleteMutation, quickAllowSingleMutation, riskForm.ip_lookup_site, riskForm.ip_lookup_custom_url]);
+
+  const allowedColumns = useMemo(() => {
+    const columnHelper = createColumnHelper<BlockedIPItem>();
+    return [
+      columnHelper.accessor("entry", {
+        header: () => t("出口 IP / CIDR"),
+        cell: (info) => {
+          const entry = info.getValue();
+          const url = buildIPLookupUrl(riskForm.ip_lookup_site, entry, riskForm.ip_lookup_custom_url);
+          if (!url) {
+            return <code style={{ fontWeight: 600 }}>{entry}</code>;
+          }
+          const siteLabel = getIPLookupLabel(riskForm.ip_lookup_site, riskForm.ip_lookup_custom_url);
+          return (
+            <a
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              title={t("在 {{site}} 查看详查报告", { site: siteLabel })}
+              style={{ color: "inherit", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 4 }}
+            >
+              <code style={{ fontWeight: 600 }}>{entry}</code>
+              <ExternalLink size={12} style={{ opacity: 0.55, flexShrink: 0 }} />
+            </a>
+          );
+        },
+      }),
+      columnHelper.accessor("is_cidr", {
+        header: () => t("类型"),
+        cell: (info) => (
+          <Badge variant={info.getValue() ? "warning" : "neutral"}>
+            {info.getValue() ? "CIDR" : "IP"}
+          </Badge>
+        ),
+      }),
+      columnHelper.accessor("region", {
+        header: () => t("国家/地区"),
+        cell: (info) => {
+          const code = info.getValue();
+          return code ? <span>{formatRegionLabel(code)}</span> : <span className="muted">-</span>;
+        },
+      }),
+      columnHelper.accessor("matched_node_count", {
+        header: () => t("当前命中节点"),
+        cell: (info) => {
+          const count = info.getValue();
+          return <Badge variant={count > 0 ? "success" : "neutral"}>{count}</Badge>;
+        },
+      }),
+      columnHelper.display({
+        id: "allowed-actions",
+        header: () => t("操作"),
+        cell: (info) => {
+          const entry = info.row.original.entry;
+          return (
             <Button
               size="sm"
               variant="danger"
-              disabled={deleteMutation.isPending}
-              onClick={() => deleteMutation.mutate(entry)}
+              disabled={deleteAllowedMutation.isPending}
+              onClick={() => deleteAllowedMutation.mutate(entry)}
             >
               <Trash2 size={14} />
               {t("移出")}
@@ -442,7 +643,7 @@ export function BlockedIPsPage() {
         },
       }),
     ];
-  }, [t, deleteMutation, riskForm.ip_lookup_site, riskForm.ip_lookup_custom_url]);
+  }, [t, deleteAllowedMutation, riskForm.ip_lookup_site, riskForm.ip_lookup_custom_url]);
 
   const riskColumns = useMemo(() => {
     const columnHelper = createColumnHelper<RiskCheckResult>();
@@ -515,34 +716,61 @@ export function BlockedIPsPage() {
       }),
       columnHelper.accessor("auto_blocked", {
         header: () => t("状态"),
-        cell: (info) => (
-          <Badge variant={info.getValue() ? "danger" : "neutral"}>
-            {info.getValue() ? t("已自动拉黑") : t("仅观察")}
-          </Badge>
-        ),
+        cell: (info) => {
+          const row = info.row.original;
+          if (allowedSet.has(row.ip)) {
+            return <Badge variant="success">{t("已加白")}</Badge>;
+          }
+          return (
+            <Badge variant={info.getValue() ? "danger" : "neutral"}>
+              {info.getValue() ? t("已自动拉黑") : t("仅观察")}
+            </Badge>
+          );
+        },
       }),
       columnHelper.display({
         id: "risk-actions",
         header: () => t("操作"),
         cell: (info) => {
           const row = info.row.original;
-          if (row.auto_blocked) {
-            return <span className="muted">-</span>;
-          }
+          const isAllowed = allowedSet.has(row.ip);
           return (
-            <Button
-              size="sm"
-              variant="danger"
-              disabled={quickBlockSingleMutation.isPending}
-              onClick={() => quickBlockSingleMutation.mutate(row.ip)}
-            >
-              {t("拉黑")}
-            </Button>
+            <div style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+              {!isAllowed ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={quickAllowSingleMutation.isPending}
+                  onClick={() => quickAllowSingleMutation.mutate(row.ip)}
+                >
+                  {t("加白")}
+                </Button>
+              ) : null}
+              {!row.auto_blocked && !isAllowed ? (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={quickBlockSingleMutation.isPending}
+                  onClick={() => quickBlockSingleMutation.mutate(row.ip)}
+                >
+                  {t("拉黑")}
+                </Button>
+              ) : null}
+              {isAllowed ? <span className="muted">-</span> : null}
+            </div>
           );
         },
       }),
     ];
-  }, [t, riskForm.threshold, riskForm.ip_lookup_site, riskForm.ip_lookup_custom_url, quickBlockSingleMutation]);
+  }, [
+    t,
+    riskForm.threshold,
+    riskForm.ip_lookup_site,
+    riskForm.ip_lookup_custom_url,
+    allowedSet,
+    quickAllowSingleMutation,
+    quickBlockSingleMutation,
+  ]);
 
   return (
     <section className="geoip-page" style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
@@ -598,15 +826,27 @@ export function BlockedIPsPage() {
         </div>
 
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <div style={{ position: "relative", flex: "0 1 200px", minWidth: 160 }}>
+            <Search
+              size={14}
+              style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", opacity: 0.55, pointerEvents: "none" }}
+            />
+            <Input
+              style={{ paddingLeft: 30 }}
+              value={regionSearch}
+              onChange={(e) => setRegionSearch(e.target.value)}
+              placeholder={t("搜索国家/地区或代码")}
+            />
+          </div>
           <Select
             style={{ flex: "1 1 240px", maxWidth: 360 }}
             value={regionPickerCode}
             onChange={(e) => setRegionPickerCode(e.target.value)}
           >
             <option value="">{t("选择要拉黑的国家/地区")}</option>
-            {allRegions.map((opt) => (
+            {filteredRegions.map((opt) => (
               <option key={opt.code} value={opt.code.toLowerCase()}>
-                {opt.name}
+                {regionCodeToFlag(opt.code)} {opt.name}
               </option>
             ))}
           </Select>
@@ -779,6 +1019,105 @@ export function BlockedIPsPage() {
           <div className="empty-state">
             <Sparkles size={16} />
             <p>{listQuery.isLoading ? t("加载中...") : t("暂无黑名单 IP")}</p>
+          </div>
+        )}
+      </Card>
+
+      {/* 卡片二·五：全局出口 IP / CIDR 白名单 */}
+      <Card
+        className="platform-cards-container platform-directory-card"
+        style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
+      >
+        <div className="list-card-header">
+          <div>
+            <h3 style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              {t("全局出口 IP / CIDR 白名单")}
+              <Badge variant={allowedItems.length > 0 ? "success" : "neutral"}>{allowedItems.length}</Badge>
+            </h3>
+            <p>{t("白名单优先级高于全局 IP / 地区黑名单，且高风险扫描自动跳过不拉黑（持久化于 allowed-ips.txt）。")}</p>
+          </div>
+          <div className="detail-actions">
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                if (!allowedItems.length) return;
+                if (!window.confirm(t("确认清空全部白名单 IP 吗？"))) return;
+                clearAllowedMutation.mutate();
+              }}
+              disabled={!allowedItems.length || clearAllowedMutation.isPending}
+            >
+              <Trash2 size={14} />
+              {t("清空")}
+            </Button>
+          </div>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            addAllowedMutation.mutate();
+          }}
+          className="form-grid single-column"
+        >
+          <div className="field-group">
+            <label className="field-label" htmlFor="allowed-ips-quick-input">
+              {t("快速加白出口 IP")}
+            </label>
+            <Textarea
+              id="allowed-ips-quick-input"
+              rows={2}
+              value={allowedQuickInput}
+              onChange={(e) => setAllowedQuickInput(e.target.value)}
+              placeholder={t("输入一个或多个 IP / CIDR（每行或逗号分隔），例如：\n1.2.3.4\n203.0.113.0/24")}
+            />
+          </div>
+          <div className="detail-actions" style={{ justifyContent: "flex-end" }}>
+            <Button type="submit" size="sm" disabled={addAllowedMutation.isPending || !allowedQuickInput.trim()}>
+              <Plus size={14} />
+              {addAllowedMutation.isPending ? t("提交中...") : t("加入白名单")}
+            </Button>
+          </div>
+        </form>
+
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <div style={{ position: "relative", minWidth: 240, flex: "0 1 320px" }}>
+            <Search
+              size={14}
+              style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", opacity: 0.55, pointerEvents: "none" }}
+            />
+            <Input
+              style={{ paddingLeft: 30 }}
+              value={allowedSearch}
+              onChange={(e) => setAllowedSearch(e.target.value)}
+              placeholder={t("搜索白名单 IP / CIDR")}
+            />
+          </div>
+          <span className="muted" style={{ fontSize: 13 }}>
+            {t("共 {{count}} 条", { count: allowedItems.length })}
+          </span>
+        </div>
+
+        {allowedItems.length > 0 ? (
+          <>
+            <DataTable data={pagedAllowedItems} columns={allowedColumns} getRowId={(row) => row.entry} />
+            <OffsetPagination
+              page={safeAllowedPage}
+              totalPages={allowedTotalPages}
+              totalItems={allowedItems.length}
+              pageSize={allowedPageSize}
+              pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
+              onPageChange={setAllowedPage}
+              onPageSizeChange={(next) => {
+                setAllowedPageSize(next);
+                setAllowedPage(0);
+              }}
+            />
+          </>
+        ) : (
+          <div className="empty-state">
+            <Sparkles size={16} />
+            <p>{allowedQuery.isLoading ? t("加载中...") : t("暂无白名单 IP")}</p>
           </div>
         )}
       </Card>
@@ -1101,7 +1440,22 @@ export function BlockedIPsPage() {
 
         {riskStatus ? (
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, fontSize: 13 }}>
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <div style={{ position: "relative", minWidth: 200, flex: "0 1 260px" }}>
+                <Search
+                  size={14}
+                  style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", opacity: 0.55, pointerEvents: "none" }}
+                />
+                <Input
+                  style={{ paddingLeft: 30 }}
+                  value={riskSearch}
+                  onChange={(e) => {
+                    setRiskSearch(e.target.value);
+                    setRiskPage(0);
+                  }}
+                  placeholder={t("搜索扫描结果 IP / 地区 / 黑名单")}
+                />
+              </div>
               <span className="muted">
                 {t("已缓存 {{cached}} 个 IP · 高风险 {{high}} 个", {
                   cached: riskStatus.cached_count,
@@ -1131,13 +1485,13 @@ export function BlockedIPsPage() {
           </div>
         ) : null}
 
-        {riskResults.length > 0 ? (
+        {filteredRiskResults.length > 0 ? (
           <>
             <DataTable data={pagedRiskResults} columns={riskColumns} getRowId={(row) => row.ip} />
             <OffsetPagination
               page={safeRiskPage}
               totalPages={riskTotalPages}
-              totalItems={riskResults.length}
+              totalItems={filteredRiskResults.length}
               pageSize={riskPageSize}
               pageSizeOptions={TABLE_PAGE_SIZE_OPTIONS}
               onPageChange={setRiskPage}

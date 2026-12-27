@@ -203,6 +203,103 @@ func (s *ControlPlaneService) ClearBlockedIPs() error {
 	return nil
 }
 
+// ListAllowedIPs returns all global whitelisted IP/CIDR entries with current matched node counts.
+func (s *ControlPlaneService) ListAllowedIPs() []BlockedIPItemResponse {
+	entries := platform.ListAllowedIPs()
+	if len(entries) == 0 {
+		return []BlockedIPItemResponse{}
+	}
+
+	counts := make([]int, len(entries))
+	if s != nil && s.Pool != nil {
+		s.Pool.Range(func(_ node.Hash, entry *node.NodeEntry) bool {
+			ip := entry.GetEgressIP()
+			if !ip.IsValid() {
+				return true
+			}
+			for i, rule := range entries {
+				if platform.MatchBlockedEntry(rule, ip) {
+					counts[i]++
+				}
+			}
+			return true
+		})
+	}
+
+	out := make([]BlockedIPItemResponse, len(entries))
+	for i, rule := range entries {
+		isCIDR := strings.Contains(rule, "/")
+		region := ""
+		if !isCIDR {
+			if s != nil && s.RiskScanner != nil {
+				if risk, ok := s.RiskScanner.Lookup(rule); ok && risk.CountryCode != "" {
+					region = risk.CountryCode
+				}
+			}
+			if region == "" && s != nil && s.GeoIP != nil {
+				if addr, err := netip.ParseAddr(rule); err == nil {
+					region = strings.ToLower(s.GeoIP.Lookup(addr))
+				}
+			}
+		}
+		out[i] = BlockedIPItemResponse{
+			Entry:            rule,
+			IsCIDR:           isCIDR,
+			Region:           region,
+			MatchedNodeCount: counts[i],
+		}
+	}
+	return out
+}
+
+// AddAllowedIPs adds IPs/CIDRs to the global whitelist, removes matching entries
+// from the blacklist if present, and rebuilds all platforms immediately.
+func (s *ControlPlaneService) AddAllowedIPs(items []string) (BlockedIPMutationResponse, error) {
+	if len(items) == 0 {
+		return BlockedIPMutationResponse{}, invalidArg("items must not be empty")
+	}
+	added, total, err := platform.AddAllowedIPs(items)
+	if err != nil {
+		return BlockedIPMutationResponse{}, invalidArg(err.Error())
+	}
+	for _, raw := range items {
+		_, _ = platform.RemoveBlockedIP(raw)
+	}
+	if s != nil && s.Pool != nil {
+		s.Pool.RebuildAllPlatforms()
+	}
+	return BlockedIPMutationResponse{
+		Added: added,
+		Total: total,
+	}, nil
+}
+
+// RemoveAllowedIP removes a single IP/CIDR from the global whitelist and rebuilds all platforms.
+func (s *ControlPlaneService) RemoveAllowedIP(entry string) error {
+	removed, err := platform.RemoveAllowedIP(entry)
+	if err != nil {
+		return invalidArg(err.Error())
+	}
+	if !removed {
+		return notFound("allowed ip entry not found")
+	}
+	if s != nil && s.Pool != nil {
+		s.Pool.RebuildAllPlatforms()
+	}
+	return nil
+}
+
+// ClearAllowedIPs clears all global whitelist entries and rebuilds all platforms.
+func (s *ControlPlaneService) ClearAllowedIPs() error {
+	if err := platform.ClearAllowedIPs(); err != nil {
+		return internal("clear allowed ips", err)
+	}
+	if s != nil && s.Pool != nil {
+		s.Pool.RebuildAllPlatforms()
+	}
+	return nil
+}
+
 // ListBlockedRegions returns all globally blocked region codes with matched node counts.
 func (s *ControlPlaneService) ListBlockedRegions() []BlockedRegionItemResponse {
 	regions := platform.ListBlockedRegions()

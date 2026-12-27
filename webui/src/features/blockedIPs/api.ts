@@ -13,6 +13,7 @@ import type {
 } from "./types";
 
 const basePath = "/api/v1/blocked-ips";
+const allowedBasePath = "/api/v1/allowed-ips";
 const regionsBasePath = "/api/v1/blocked-regions";
 const riskCheckBasePath = "/api/v1/risk-check";
 
@@ -63,6 +64,38 @@ export async function deleteBlockedIP(entry: string): Promise<void> {
 
 export async function clearBlockedIPs(): Promise<void> {
   await apiRequest<void>(`${basePath}/actions/clear`, {
+    method: "POST",
+  });
+}
+
+export async function listAllowedIPs(keyword?: string): Promise<BlockedIPItem[]> {
+  const query = new URLSearchParams({
+    limit: "10000",
+    offset: "0",
+  });
+  const trimmed = keyword?.trim();
+  if (trimmed) {
+    query.set("keyword", trimmed);
+  }
+  const data = await apiRequest<BlockedIPPageResponse>(`${allowedBasePath}?${query.toString()}`);
+  return Array.isArray(data.items) ? data.items : [];
+}
+
+export async function addAllowedIPs(items: string[]): Promise<BlockedIPMutationResponse> {
+  return apiRequest<BlockedIPMutationResponse>(allowedBasePath, {
+    method: "POST",
+    body: { items },
+  });
+}
+
+export async function deleteAllowedIP(entry: string): Promise<void> {
+  await apiRequest<void>(`${allowedBasePath}/${encodeURIComponent(entry)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function clearAllowedIPs(): Promise<void> {
+  await apiRequest<void>(`${allowedBasePath}/actions/clear`, {
     method: "POST",
   });
 }

@@ -144,8 +144,8 @@ func (p *Platform) evaluateNode(
 		return false
 	}
 
-	// 3.1 Global region blocklist.
-	if HasBlockedRegions() && IsRegionBlocked(entry.GetRegion(geoLookup)) {
+	// 3.1 Global region blocklist (whitelisted IPs bypass).
+	if HasBlockedRegions() && !IsEgressIPAllowed(egressIP) && IsRegionBlocked(entry.GetRegion(geoLookup)) {
 		return false
 	}
 

@@ -564,6 +564,9 @@ type runtimeStatsAdapter struct {
 }
 
 func (a *runtimeStatsAdapter) isEntryGloballyBlocked(entry *node.NodeEntry, ip netip.Addr) bool {
+	if platform.IsEgressIPAllowed(ip) {
+		return false
+	}
 	if platform.IsEgressIPBlocked(ip) {
 		return true
 	}
