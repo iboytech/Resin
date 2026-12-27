@@ -76,14 +76,8 @@ func (c Config) Normalize() (Config, error) {
 	if c.CacheTTLHours > 720 {
 		c.CacheTTLHours = 720
 	}
-	if c.MaxCacheEntries <= 0 {
-		c.MaxCacheEntries = 5000
-	}
-	if c.MaxCacheEntries < 100 {
-		c.MaxCacheEntries = 100
-	}
-	if c.MaxCacheEntries > 50000 {
-		c.MaxCacheEntries = 50000
+	if c.MaxCacheEntries < 0 {
+		c.MaxCacheEntries = 0
 	}
 	c.APIKey = strings.TrimSpace(c.APIKey)
 	c.ProxyPlatformID = strings.TrimSpace(c.ProxyPlatformID)

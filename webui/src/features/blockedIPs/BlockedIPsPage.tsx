@@ -806,17 +806,17 @@ export function BlockedIPsPage() {
 
           <div className="field-group">
             <label className="field-label" htmlFor="risk-max-cache">
-              {t("缓存上限（条数）")}
+              {t("缓存上限（条数，0 表示不限）")}
             </label>
             <Input
               id="risk-max-cache"
               type="number"
-              min={100}
-              max={50000}
+              min={0}
               value={riskForm.max_cache_entries}
               onChange={(e) => {
                 setRiskDirty(true);
-                setRiskForm((prev) => ({ ...prev, max_cache_entries: Number(e.target.value) || 5000 }));
+                const val = Number(e.target.value);
+                setRiskForm((prev) => ({ ...prev, max_cache_entries: Number.isFinite(val) && val >= 0 ? val : 0 }));
               }}
             />
           </div>
