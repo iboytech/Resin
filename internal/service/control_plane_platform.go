@@ -341,6 +341,8 @@ type CreatePlatformRequest struct {
 	ReverseProxyFixedAccountHeader   *string  `json:"reverse_proxy_fixed_account_header"`
 	AllocationPolicy                 *string  `json:"allocation_policy"`
 	PassiveCircuitBreakerDisabled    *bool    `json:"passive_circuit_breaker_disabled"`
+	BypassIPBlacklist                *bool    `json:"bypass_ip_blacklist"`
+	DialRetryEnabled                 *bool    `json:"dial_retry_enabled"`
 }
 
 // CreatePlatform creates a new platform.
@@ -406,6 +408,16 @@ func (s *ControlPlaneService) CreatePlatform(req CreatePlatformRequest) (*Platfo
 	mp, plat, svcErr := s.compileAndUpsertPlatform(id, cfg)
 	if svcErr != nil {
 		return nil, svcErr
+	}
+	if req.BypassIPBlacklist != nil {
+		if err := platform.SetPlatformBypassIPBlacklist(id, *req.BypassIPBlacklist); err != nil {
+			return nil, internal("persist platform ip filter", err)
+		}
+	}
+	if req.DialRetryEnabled != nil {
+		if err := platform.SetPlatformDialRetryEnabled(id, *req.DialRetryEnabled); err != nil {
+			return nil, internal("persist platform dial retry", err)
+		}
 	}
 
 	// Register in topology pool.
