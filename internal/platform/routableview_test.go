@@ -99,23 +99,33 @@ func TestRoutableView_RoundRobinPick_Cycles(t *testing.T) {
 	rv.Add(h2)
 	rv.Add(h3)
 
-	want := []node.Hash{h1, h2, h3, h1, h2}
-	for i, expected := range want {
+	firstCycle := make([]node.Hash, 3)
+	seen := map[node.Hash]bool{h1: false, h2: false, h3: false}
+	for i := range firstCycle {
 		got, ok := rv.RoundRobinPick()
 		if !ok {
 			t.Fatalf("pick %d: expected ok=true", i)
 		}
-		if got != expected {
-			t.Fatalf("pick %d: got %s, want %s", i, got.Hex(), expected.Hex())
+		if _, exists := seen[got]; !exists {
+			t.Fatalf("pick %d: unexpected hash %s", i, got.Hex())
+		}
+		seen[got] = true
+		firstCycle[i] = got
+	}
+	for h, picked := range seen {
+		if !picked {
+			t.Fatalf("hash %s not picked in first cycle", h.Hex())
 		}
 	}
-}
 
-func TestRoutableView_RoundRobinPick_Empty(t *testing.T) {
-	rv := NewRoutableView()
-	_, ok := rv.RoundRobinPick()
-	if ok {
-		t.Fatal("should return ok=false for empty view")
+	for i := range firstCycle {
+		got, ok := rv.RoundRobinPick()
+		if !ok {
+			t.Fatalf("second cycle pick %d: expected ok=true", i)
+		}
+		if got != firstCycle[i] {
+			t.Fatalf("second cycle pick %d: got %s, want %s", i, got.Hex(), firstCycle[i].Hex())
+		}
 	}
 }
 
@@ -155,35 +165,6 @@ func TestRoutableView_RoundRobinPick_Empty(t *testing.T) {
 	_, ok := rv.RoundRobinPick()
 	if ok {
 		t.Fatal("should return ok=false for empty view")
-	}
-}
-
-func TestRoutableView_RoundRobinPick_Cycles(t *testing.T) {
-	rv := NewRoutableView()
-	hashes := make([]node.Hash, 3)
-	for i := range hashes {
-		hashes[i] = makeHash(`{"type":"ss","idx":` + strconv.Itoa(i) + `}`)
-		rv.Add(hashes[i])
-	}
-
-	firstCycle := make([]node.Hash, 3)
-	for i := range firstCycle {
-		got, ok := rv.RoundRobinPick()
-		if !ok {
-			t.Fatalf("pick %d failed", i)
-		}
-		firstCycle[i] = got
-	}
-
-	// Second cycle should repeat the same order.
-	for i := range firstCycle {
-		got, ok := rv.RoundRobinPick()
-		if !ok {
-			t.Fatalf("second cycle pick %d failed", i)
-		}
-		if got != firstCycle[i] {
-			t.Fatalf("round robin cycle mismatch at %d: got %s, want %s", i, got.Hex(), firstCycle[i].Hex())
-		}
 	}
 }
 

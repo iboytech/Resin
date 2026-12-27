@@ -160,7 +160,10 @@ func (p *GlobalNodePool) refreshRelay(hash node.Hash) {
 
 // Relay membership changes infrequently. Readers load an immutable slice;
 // regions do not each allocate a 64-lock sharded set.
-type relaySet struct{ nodes atomic.Pointer[[]node.Hash] }
+type relaySet struct {
+	nodes    atomic.Pointer[[]node.Hash]
+	rrCursor atomic.Uint64
+}
 
 var emptyRelays = new(relaySet)
 
@@ -178,6 +181,14 @@ func (s *relaySet) RandomPick(rng *rand.Rand) (node.Hash, bool) {
 		return node.Zero, false
 	}
 	return nodes[rng.IntN(len(nodes))], true
+}
+func (s *relaySet) RoundRobinPick() (node.Hash, bool) {
+	nodes := s.snapshot()
+	if len(nodes) == 0 {
+		return node.Zero, false
+	}
+	idx := (s.rrCursor.Add(1) - 1) % uint64(len(nodes))
+	return nodes[idx], true
 }
 func (s *relaySet) Range(fn func(node.Hash) bool) {
 	for _, h := range s.snapshot() {

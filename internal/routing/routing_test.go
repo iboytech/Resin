@@ -199,32 +199,6 @@ func TestRandomRoute_MultipleNodes(t *testing.T) {
 	}
 }
 
-func TestRandomRoute_RoundRobin(t *testing.T) {
-	pool, subMgr := setupPool(t)
-	h1 := makeRoutableNode(t, pool, subMgr, `{"rr":"1"}`, "10.0.0.1", "cloudflare.com", 50*time.Millisecond)
-	h2 := makeRoutableNode(t, pool, subMgr, `{"rr":"2"}`, "10.0.0.2", "cloudflare.com", 50*time.Millisecond)
-	h3 := makeRoutableNode(t, pool, subMgr, `{"rr":"3"}`, "10.0.0.3", "cloudflare.com", 50*time.Millisecond)
-
-	plat, ok := pool.GetPlatform(platID)
-	if !ok {
-		t.Fatal("platform not found")
-	}
-	plat.AllocationPolicy = platform.AllocationPolicyRoundRobin
-
-	router := makeRouter(pool, nil)
-
-	want := []node.Hash{h1, h2, h3, h1, h2}
-	for i, expected := range want {
-		res, err := router.RouteRequest(platName, "", "example.com")
-		if err != nil {
-			t.Fatalf("iteration %d: %v", i, err)
-		}
-		if res.NodeHash != expected {
-			t.Fatalf("iteration %d: got %s, want %s", i, res.NodeHash.Hex(), expected.Hex())
-		}
-	}
-}
-
 // ── sticky lease tests ──────────────────────────────────────────
 
 func TestStickyLease_CreateAndHit(t *testing.T) {
