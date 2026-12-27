@@ -495,7 +495,7 @@ export function GeoIPPage() {
           <div className="detail-header">
             <div>
               <h3>{t("家宽 ASN 库状态")}</h3>
-              <p>{t("用于自动家宽平台 (*_home) 与 OpenASN 精准核验")}</p>
+              <p>{t("用于自动家宽平台筛选与 OpenASN 精准核验")}</p>
             </div>
             <Database size={16} />
           </div>

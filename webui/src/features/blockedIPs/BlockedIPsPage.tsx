@@ -2128,7 +2128,9 @@ export function BlockedIPsPage() {
           </div>
         ) : (
           <p className="muted" style={{ fontSize: 12, margin: 0 }}>
-            {t("开启「启用自动创建家宽平台」并保存后，将为已有国家平台中有纯净家宽节点的国家自动创建对应 *_home 平台。")}
+            {t("开启「启用自动创建家宽平台」并保存后，将为已有国家平台中有纯净家宽节点的国家自动创建对应后缀（{{suffix}}）的家宽平台。", {
+              suffix: resForm.suffix || "_home",
+            })}
           </p>
         )}
       </Card>
