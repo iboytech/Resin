@@ -80,7 +80,7 @@ type ProbeManager struct {
 const (
 	egressTraceURL        = "https://cloudflare.com/cdn-cgi/trace"
 	egressTraceDomain     = "cloudflare.com"
-	defaultLatencyTestURL = "http://www.gstatic.com/generate_204"
+	defaultLatencyTestURL = "https://www.gstatic.com/generate_204"
 	defaultQueueCap       = 1024
 )
 
