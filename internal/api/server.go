@@ -155,6 +155,9 @@ func NewServerWithAddress(
 		authed.Handle("POST /api/v1/risk-check/blocklists/actions/update-now", HandleRefreshBlocklistsNow(cp))
 		authed.Handle("GET /api/v1/risk-check/openasn/status", HandleGetOpenASNStatus(cp))
 		authed.Handle("POST /api/v1/risk-check/openasn/actions/update-now", HandleRefreshOpenASNNow(cp))
+		authed.Handle("GET /api/v1/residential-platforms/config", HandleGetResidentialPlatformsConfig(cp))
+		authed.Handle("PUT /api/v1/residential-platforms/config", HandleUpdateResidentialPlatformsConfig(cp))
+		authed.Handle("POST /api/v1/residential-platforms/actions/sync-now", HandleSyncResidentialPlatformsNow(cp))
 	}
 
 	// Request log endpoints (always registered if repo is available).

@@ -23,6 +23,7 @@ type Hooks struct {
 	CollectEgressIPs   func() []netip.Addr
 	BlockIPs           func(ips []string, evictLeases bool) (int, error)
 	NewProxyHTTPClient func(platformID string) (*http.Client, func(), error)
+	OnScanUpdated      func()
 }
 
 func isRateLimitOrBlockErr(err error) bool {
@@ -571,6 +572,9 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 			if checked > 0 || blockedCount > 0 {
 				persistCache()
 			}
+			if s.hooks.OnScanUpdated != nil {
+				s.hooks.OnScanUpdated()
+			}
 			return
 		}
 	}
@@ -626,6 +630,9 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 
 	if checked > 0 || blockedCount > 0 {
 		persistCache()
+	}
+	if s.hooks.OnScanUpdated != nil {
+		s.hooks.OnScanUpdated()
 	}
 }
 
@@ -689,5 +696,8 @@ func (s *Scanner) CheckIPNow(ctx context.Context, rawIP string) (Result, error) 
 	}
 	s.mu.Unlock()
 	_ = s.store.writeJSON(s.cachePath, snapshot)
+	if s.hooks.OnScanUpdated != nil {
+		s.hooks.OnScanUpdated()
+	}
 	return res, nil
 }

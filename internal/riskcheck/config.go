@@ -178,18 +178,19 @@ func (c Config) Normalize() (Config, error) {
 
 // Result represents a cached IP risk assessment.
 type Result struct {
-	IP          string   `json:"ip"`
-	Score       int      `json:"score"`
-	RiskLevel   string   `json:"risk_level"`
-	Provider    string   `json:"provider"`
-	Sources     []string `json:"sources,omitempty"`
-	IsProxy     bool     `json:"is_proxy"`
-	IPType      string   `json:"ip_type,omitempty"`
-	CountryCode string   `json:"country_code,omitempty"`
-	Tags        []string `json:"tags,omitempty"`
-	Blacklists  []string `json:"blacklists,omitempty"`
-	AutoBlocked bool     `json:"auto_blocked"`
-	CheckedAt   string   `json:"checked_at"`
+	IP            string   `json:"ip"`
+	Score         int      `json:"score"`
+	RiskLevel     string   `json:"risk_level"`
+	Provider      string   `json:"provider"`
+	Sources       []string `json:"sources,omitempty"`
+	IsProxy       bool     `json:"is_proxy"`
+	IPType        string   `json:"ip_type,omitempty"`
+	CountryCode   string   `json:"country_code,omitempty"`
+	Tags          []string `json:"tags,omitempty"`
+	Blacklists    []string `json:"blacklists,omitempty"`
+	Subscriptions []string `json:"subscriptions,omitempty"`
+	AutoBlocked   bool     `json:"auto_blocked"`
+	CheckedAt     string   `json:"checked_at"`
 }
 
 // NormalizeTags derives lightweight canonical tags ("datacenter", "residential", "proxy")

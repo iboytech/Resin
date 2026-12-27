@@ -415,6 +415,7 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 		GeoIP:          a.geoSvc,
 		MatcherRuntime: a.accountMatcher,
 	}
+	platform.InitResidentialConfig(a.envCfg.StateDir)
 	riskcheck.InitOpenASN(a.envCfg.CacheDir)
 	riskcheck.InitBlocklists(a.envCfg.CacheDir)
 	riskScanner := riskcheck.NewScanner(a.envCfg.StateDir, riskcheck.Hooks{
@@ -434,6 +435,9 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 				return 0, err
 			}
 			return len(resp.Added), nil
+		},
+		OnScanUpdated: func() {
+			_, _ = cpService.SyncResidentialPlatforms()
 		},
 		NewProxyHTTPClient: func(platformID string) (*http.Client, func(), error) {
 			var candidates []*node.NodeEntry
@@ -490,7 +494,51 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 		},
 	})
 	cpService.RiskScanner = riskScanner
+	platform.SetResidentialIPInspector(func(ip netip.Addr) platform.ResidentialIPInfo {
+		var info platform.ResidentialIPInfo
+		if asnInfo, ok := riskcheck.LookupOpenASN(ip); ok {
+			for _, tag := range asnInfo.Tags {
+				switch tag {
+				case "residential":
+					info.IsResidential = true
+				case "mobile":
+					info.IsMobile = true
+				case "datacenter":
+					info.IsDatacenter = true
+				case "proxy":
+					info.IsProxy = true
+				}
+			}
+			if asnInfo.IsProxy {
+				info.IsProxy = true
+			}
+		}
+		if res, ok := riskScanner.Lookup(ip.Unmap().String()); ok {
+			info.HasScore = true
+			info.Score = res.Score
+			if res.IsProxy {
+				info.IsProxy = true
+			}
+			for _, tag := range res.Tags {
+				switch tag {
+				case "residential":
+					info.IsResidential = true
+				case "mobile":
+					info.IsMobile = true
+				case "datacenter":
+					info.IsDatacenter = true
+				case "proxy":
+					info.IsProxy = true
+				}
+			}
+		}
+		return info
+	})
 	riskScanner.Start()
+	go func() {
+		time.Sleep(20 * time.Second)
+		_, _ = cpService.SyncResidentialPlatforms()
+	}()
 
 	apiSrv := api.NewServerWithAddress(
 		a.envCfg.ListenAddress,
