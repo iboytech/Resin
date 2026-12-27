@@ -174,6 +174,23 @@ func (s *Scanner) GetStatus() Status {
 	}
 }
 
+// Lookup returns the cached risk assessment for ip in O(1) memory time.
+func (s *Scanner) Lookup(ip string) (Result, bool) {
+	if s == nil || ip == "" {
+		return Result{}, false
+	}
+	s.mu.RLock()
+	res, ok := s.cache[ip]
+	s.mu.RUnlock()
+	if !ok {
+		return Result{}, false
+	}
+	if len(res.Tags) == 0 {
+		res.Tags = NormalizeTags(res.IPType, res.IsProxy)
+	}
+	return res, true
+}
+
 // ListResults returns cached risk scan results sorted by score descending.
 func (s *Scanner) ListResults(highOnly bool) []Result {
 	s.mu.RLock()

@@ -568,9 +568,26 @@ export function NodesPage() {
       header: t("出口 IP"),
       cell: (info) => {
         const val = info.getValue() || "-";
+        const row = info.row.original;
+        const score = row.ip_risk_score;
+        const tags = row.ip_risk_tags ?? [];
+        const riskVariant =
+          score === undefined ? "neutral" : score >= 75 ? "danger" : score >= 50 ? "warning" : "success";
         return (
-          <div style={{ maxWidth: "100px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={val}>
-            {val}
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span style={{ maxWidth: "110px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={val}>
+              {val}
+            </span>
+            {score !== undefined ? (
+              <Badge variant={riskVariant} title={`${t("风险分")}: ${score}`}>
+                {score}
+              </Badge>
+            ) : null}
+            {tags.slice(0, 2).map((tag) => (
+              <Badge key={tag} variant="neutral">
+                {tag === "datacenter" ? t("机房") : tag === "residential" ? t("住宅") : tag === "proxy" ? t("代理") : tag}
+              </Badge>
+            ))}
           </div>
         );
       },

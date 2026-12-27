@@ -197,13 +197,16 @@ func (p *proxyCheckProvider) Check(ctx context.Context, client *http.Client, ip,
 		return Result{}, fmt.Errorf("proxycheck entry decode: %w", err)
 	}
 
+	isProxy := strings.EqualFold(entry.Proxy, "yes")
+	ipType := strings.TrimSpace(entry.Type)
 	return Result{
 		IP:        ip,
 		Score:     entry.Risk,
 		RiskLevel: scoreToLevel(entry.Risk),
 		Provider:  ProviderProxyCheck,
-		IsProxy:   strings.EqualFold(entry.Proxy, "yes"),
-		IPType:    strings.TrimSpace(entry.Type),
+		IsProxy:   isProxy,
+		IPType:    ipType,
+		Tags:      NormalizeTags(ipType, isProxy),
 		CheckedAt: time.Now().UTC().Format(time.RFC3339),
 	}, nil
 }
@@ -262,12 +265,14 @@ func (p *scamalyticsProvider) Check(ctx context.Context, client *http.Client, ip
 		riskLevel = strings.ToLower(strings.TrimSpace(riskMatch[1]))
 	}
 
+	isProxy := score >= 50
 	return Result{
 		IP:        ip,
 		Score:     score,
 		RiskLevel: riskLevel,
 		Provider:  ProviderScamalytics,
-		IsProxy:   score >= 50,
+		IsProxy:   isProxy,
+		Tags:      NormalizeTags("", isProxy),
 		CheckedAt: time.Now().UTC().Format(time.RFC3339),
 	}, nil
 }
@@ -360,13 +365,16 @@ func (p *abuseIPDBProvider) Check(ctx context.Context, client *http.Client, ip, 
 		return Result{}, fmt.Errorf("abuseipdb decode: %w", err)
 	}
 	score := payload.Data.AbuseConfidenceScore
+	isProxy := payload.Data.IsTor || score >= 50
+	ipType := strings.TrimSpace(payload.Data.UsageType)
 	return Result{
 		IP:        ip,
 		Score:     score,
 		RiskLevel: scoreToLevel(score),
 		Provider:  ProviderAbuseIPDB,
-		IsProxy:   payload.Data.IsTor || score >= 50,
-		IPType:    strings.TrimSpace(payload.Data.UsageType),
+		IsProxy:   isProxy,
+		IPType:    ipType,
+		Tags:      NormalizeTags(ipType, isProxy),
 		CheckedAt: time.Now().UTC().Format(time.RFC3339),
 	}, nil
 }

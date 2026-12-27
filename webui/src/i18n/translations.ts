@@ -799,6 +799,8 @@ Note: Once enabled, requests without authentication information are rejected ins
   "最近扫描：{{time}}（新测 {{checked}}，自动拉黑 {{blocked}}）":
     "Last scan: {{time}} (checked {{checked}}, auto-blocked {{blocked}})",
   "风险分": "Score",
+  "机房": "DC",
+  "住宅": "Resi",
   "数据源": "Provider",
   "已自动拉黑": "Auto-blocked",
   "仅观察": "Observed",

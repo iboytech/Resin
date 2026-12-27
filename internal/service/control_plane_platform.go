@@ -603,6 +603,9 @@ type NodeSummary struct {
 	FailureCount                     int       `json:"failure_count"`
 	EgressIP                         string    `json:"egress_ip,omitempty"`
 	Region                           string    `json:"region,omitempty"`
+	IPRiskScore                      *int      `json:"ip_risk_score,omitempty"`
+	IPRiskLevel                      string    `json:"ip_risk_level,omitempty"`
+	IPRiskTags                       []string  `json:"ip_risk_tags,omitempty"`
 	LastEgressUpdate                 string    `json:"last_egress_update,omitempty"`
 	LastLatencyProbeAttempt          string    `json:"last_latency_probe_attempt,omitempty"`
 	LastAuthorityLatencyProbeAttempt string    `json:"last_authority_latency_probe_attempt,omitempty"`
@@ -664,6 +667,14 @@ func (s *ControlPlaneService) nodeEntryToSummary(h node.Hash, entry *node.NodeEn
 		ns.Region = entry.GetRegion(nil)
 		if s.GeoIP != nil {
 			ns.Region = entry.GetRegion(s.GeoIP.Lookup)
+		}
+		if s != nil && s.RiskScanner != nil {
+			if risk, ok := s.RiskScanner.Lookup(egressIP.Unmap().String()); ok {
+				score := risk.Score
+				ns.IPRiskScore = &score
+				ns.IPRiskLevel = risk.RiskLevel
+				ns.IPRiskTags = risk.Tags
+			}
 		}
 	}
 
