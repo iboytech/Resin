@@ -967,11 +967,13 @@ export function BlockedIPsPage() {
           if (allowedSet.has(row.ip)) {
             return <Badge variant="success">{t("已加白")}</Badge>;
           }
-          return (
-            <Badge variant={info.getValue() ? "danger" : "neutral"}>
-              {info.getValue() ? t("已自动拉黑") : t("仅观察")}
-            </Badge>
-          );
+          if (info.getValue()) {
+            return <Badge variant="danger">{t("已自动拉黑")}</Badge>;
+          }
+          if (row.score >= riskForm.threshold) {
+            return <Badge variant="warning">{t("高风险未拉黑")}</Badge>;
+          }
+          return <Badge variant="success">{t("正常")}</Badge>;
         },
       }),
       columnHelper.display({
