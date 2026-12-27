@@ -639,6 +639,20 @@ func (s *ControlPlaneService) RefreshBlocklistsNow(ctx context.Context) (riskche
 	return status, nil
 }
 
+// GetOpenASNStatus returns the local OpenASN MMDB classification database status.
+func (s *ControlPlaneService) GetOpenASNStatus() riskcheck.OpenASNStatus {
+	return riskcheck.GetOpenASNStatus()
+}
+
+// RefreshOpenASNNow downloads and installs the latest openasn.mmdb database.
+func (s *ControlPlaneService) RefreshOpenASNNow(ctx context.Context) (riskcheck.OpenASNStatus, error) {
+	status, err := riskcheck.RefreshOpenASNNow(ctx)
+	if err != nil {
+		return status, internal("refresh openasn", err)
+	}
+	return status, nil
+}
+
 // ListRiskCheckResults returns cached risk scan entries, filling missing country codes from local GeoIP.
 func (s *ControlPlaneService) ListRiskCheckResults(highOnly bool) ([]riskcheck.Result, error) {
 	if s == nil || s.RiskScanner == nil {

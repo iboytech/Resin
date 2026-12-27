@@ -122,3 +122,11 @@ export type BlocklistsStatus = {
   next_scheduled_update: string;
   feeds: BlocklistFeedStatus[];
 };
+
+export type OpenASNStatus = {
+  loaded: boolean;
+  file_size_bytes: number;
+  db_mtime: string;
+  next_scheduled_update: string;
+  last_error?: string;
+};

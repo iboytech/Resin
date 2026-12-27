@@ -12,6 +12,7 @@ import type {
   RiskCheckResult,
   RiskCheckResultsResponse,
   BlocklistsStatus,
+  OpenASNStatus,
 } from "./types";
 
 const basePath = "/api/v1/blocked-ips";
@@ -170,6 +171,16 @@ export async function getBlocklistsStatus(): Promise<BlocklistsStatus> {
 
 export async function refreshBlocklistsNow(): Promise<BlocklistsStatus> {
   return apiRequest<BlocklistsStatus>(`${riskCheckBasePath}/blocklists/actions/update-now`, {
+    method: "POST",
+  });
+}
+
+export async function getOpenASNStatus(): Promise<OpenASNStatus> {
+  return apiRequest<OpenASNStatus>(`${riskCheckBasePath}/openasn/status`);
+}
+
+export async function refreshOpenASNNow(): Promise<OpenASNStatus> {
+  return apiRequest<OpenASNStatus>(`${riskCheckBasePath}/openasn/actions/update-now`, {
     method: "POST",
   });
 }

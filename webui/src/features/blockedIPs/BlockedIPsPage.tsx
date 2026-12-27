@@ -745,7 +745,7 @@ export function BlockedIPsPage() {
               ))}
               {tags.map((tag) => (
                 <Badge key={tag} variant="neutral">
-                  {tag === "datacenter" ? t("机房") : tag === "residential" ? t("住宅") : tag === "proxy" ? t("代理") : tag}
+                  {tag === "datacenter" ? t("机房") : tag === "residential" ? t("住宅") : tag === "mobile" ? t("移动") : tag === "proxy" ? t("代理") : tag}
                 </Badge>
               ))}
             </div>

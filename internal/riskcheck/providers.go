@@ -31,6 +31,11 @@ type Provider interface {
 	Check(ctx context.Context, client *http.Client, ip string, apiKey string) (Result, error)
 }
 
+// BatchProvider is an optional interface for providers supporting multi-IP batch queries.
+type BatchProvider interface {
+	CheckBatch(ctx context.Context, client *http.Client, ips []string, apiKey string) (map[string]Result, error)
+}
+
 var (
 	providerRegistryMu sync.RWMutex
 	providerRegistry   = map[string]Provider{}
@@ -117,6 +122,23 @@ func (c *ProviderClient) CheckWithClient(ctx context.Context, client *http.Clien
 		client = c.httpClient
 	}
 	return p.Check(ctx, client, ip, apiKey)
+}
+
+// CheckBatchWithClient runs a multi-IP batch lookup if the provider supports BatchProvider.
+func (c *ProviderClient) CheckBatchWithClient(ctx context.Context, client *http.Client, ips []string, providerID, apiKey string) (map[string]Result, bool, error) {
+	p, ok := GetProvider(providerID)
+	if !ok {
+		return nil, false, fmt.Errorf("unknown risk provider %q", providerID)
+	}
+	bp, supportsBatch := p.(BatchProvider)
+	if !supportsBatch {
+		return nil, false, nil
+	}
+	if client == nil {
+		client = c.httpClient
+	}
+	res, err := bp.CheckBatch(ctx, client, ips, apiKey)
+	return res, true, err
 }
 
 func scoreToLevel(score int) string {
@@ -219,18 +241,52 @@ func (p *blocklistsBothProvider) Check(ctx context.Context, client *http.Client,
 	return res, nil
 }
 
-// --- Built-in Provider 1: proxycheck.io ---
+// --- Built-in Provider 1: proxycheck.io (single + batch up to 50 IPs/request) ---
 
-type proxyCheckProvider struct{}
+type proxyCheckProvider struct {
+	baseURL string // optional override for unit tests
+}
 
 func (p *proxyCheckProvider) Meta() ProviderMeta {
 	return ProviderMeta{
 		ID:             ProviderProxyCheck,
-		Name:           "proxycheck.io",
-		Description:    "免 Key 每天 1000 次，可选填 Key 提额",
+		Name:           "proxycheck.io (支持批量加速)",
+		Description:    "免 Key 每天 1000 次（可选填 Key），支持每批 50 个 IP 批量高速检测",
 		RequiresAPIKey: false,
 		SupportsAPIKey: true,
 	}
+}
+
+func (p *proxyCheckProvider) apiBase() string {
+	if p.baseURL != "" {
+		return strings.TrimRight(p.baseURL, "/")
+	}
+	return "https://proxycheck.io/v2"
+}
+
+func parseProxyCheckEntry(ip string, entryRaw json.RawMessage) (Result, error) {
+	var entry struct {
+		Proxy   string `json:"proxy"`
+		Type    string `json:"type"`
+		Risk    int    `json:"risk"`
+		ISOCode string `json:"isocode"`
+	}
+	if err := json.Unmarshal(entryRaw, &entry); err != nil {
+		return Result{}, fmt.Errorf("proxycheck entry decode: %w", err)
+	}
+	isProxy := strings.EqualFold(entry.Proxy, "yes")
+	ipType := strings.TrimSpace(entry.Type)
+	return Result{
+		IP:          ip,
+		Score:       entry.Risk,
+		RiskLevel:   scoreToLevel(entry.Risk),
+		Provider:    ProviderProxyCheck,
+		IsProxy:     isProxy,
+		IPType:      ipType,
+		CountryCode: strings.ToLower(strings.TrimSpace(entry.ISOCode)),
+		Tags:        NormalizeTags(ipType, isProxy),
+		CheckedAt:   time.Now().UTC().Format(time.RFC3339),
+	}, nil
 }
 
 func (p *proxyCheckProvider) Check(ctx context.Context, client *http.Client, ip, apiKey string) (Result, error) {
@@ -241,7 +297,7 @@ func (p *proxyCheckProvider) Check(ctx context.Context, client *http.Client, ip,
 	if apiKey != "" {
 		q.Set("key", apiKey)
 	}
-	endpoint := fmt.Sprintf("https://proxycheck.io/v2/%s?%s", url.PathEscape(ip), q.Encode())
+	endpoint := fmt.Sprintf("%s/%s?%s", p.apiBase(), url.PathEscape(ip), q.Encode())
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return Result{}, err
@@ -281,29 +337,74 @@ func (p *proxyCheckProvider) Check(ctx context.Context, client *http.Client, ip,
 	if !ok {
 		return Result{}, fmt.Errorf("proxycheck missing ip entry for %s", ip)
 	}
-	var entry struct {
-		Proxy   string `json:"proxy"`
-		Type    string `json:"type"`
-		Risk    int    `json:"risk"`
-		ISOCode string `json:"isocode"`
+	return parseProxyCheckEntry(ip, entryRaw)
+}
+
+func (p *proxyCheckProvider) CheckBatch(ctx context.Context, client *http.Client, ips []string, apiKey string) (map[string]Result, error) {
+	if len(ips) == 0 {
+		return map[string]Result{}, nil
 	}
-	if err := json.Unmarshal(entryRaw, &entry); err != nil {
-		return Result{}, fmt.Errorf("proxycheck entry decode: %w", err)
+	q := url.Values{}
+	q.Set("vpn", "1")
+	q.Set("risk", "1")
+	q.Set("asn", "1")
+	if apiKey != "" {
+		q.Set("key", apiKey)
+	}
+	endpoint := fmt.Sprintf("%s/?%s", p.apiBase(), q.Encode())
+	form := url.Values{}
+	form.Set("ips", strings.Join(ips, ","))
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Resin-RiskCheck/1.0")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("proxycheck batch http %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil {
+		return nil, err
 	}
 
-	isProxy := strings.EqualFold(entry.Proxy, "yes")
-	ipType := strings.TrimSpace(entry.Type)
-	return Result{
-		IP:          ip,
-		Score:       entry.Risk,
-		RiskLevel:   scoreToLevel(entry.Risk),
-		Provider:    ProviderProxyCheck,
-		IsProxy:     isProxy,
-		IPType:      ipType,
-		CountryCode: strings.ToLower(strings.TrimSpace(entry.ISOCode)),
-		Tags:        NormalizeTags(ipType, isProxy),
-		CheckedAt:   time.Now().UTC().Format(time.RFC3339),
-	}, nil
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, fmt.Errorf("proxycheck batch decode: %w", err)
+	}
+	var status string
+	if sRaw, ok := raw["status"]; ok {
+		_ = json.Unmarshal(sRaw, &status)
+	}
+	if status != "ok" && status != "warning" {
+		var msg string
+		if mRaw, ok := raw["message"]; ok {
+			_ = json.Unmarshal(mRaw, &msg)
+		}
+		return nil, fmt.Errorf("proxycheck batch status=%s %s", status, msg)
+	}
+
+	out := make(map[string]Result, len(ips))
+	for _, ip := range ips {
+		entryRaw, ok := raw[ip]
+		if !ok {
+			continue
+		}
+		if res, err := parseProxyCheckEntry(ip, entryRaw); err == nil {
+			out[ip] = res
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("proxycheck batch returned 0 parsed entries")
+	}
+	return out, nil
 }
 
 // --- Built-in Provider 2: Scamalytics public page ---
@@ -372,7 +473,24 @@ func (p *scamalyticsProvider) Check(ctx context.Context, client *http.Client, ip
 	}, nil
 }
 
-// --- Built-in Provider 3: Dual-source max(proxycheck, scamalytics) ---
+// combineCrossScores calibrates two independent risk scores to reduce single-source
+// false positives on clean residential ISPs while keeping confirmed high-risk proxies high.
+func combineCrossScores(pcScore int, pcIsProxy bool, scamScore int) int {
+	if pcIsProxy && pcScore >= 75 {
+		if scamScore > pcScore {
+			return scamScore
+		}
+		return pcScore
+	}
+	low, high := pcScore, scamScore
+	if low > high {
+		low, high = high, low
+	}
+	// Weighted cross-check: 40% lower + 60% higher (e.g. 0 & 50 -> 30; 80 & 90 -> 86).
+	return (low*4 + high*6 + 5) / 10
+}
+
+// --- Built-in Provider 3: Dual-source cross-calibrated (proxycheck + scamalytics) ---
 
 type bothProvider struct{}
 
@@ -380,7 +498,7 @@ func (p *bothProvider) Meta() ProviderMeta {
 	return ProviderMeta{
 		ID:             ProviderBoth,
 		Name:           "双源交叉 (proxycheck + Scamalytics)",
-		Description:    "免 Key，双源查询取最高风险分",
+		Description:    "免 Key，双源交叉校准评分，降低单源误判家宽概率",
 		RequiresAPIKey: false,
 		SupportsAPIKey: true,
 	}
@@ -404,10 +522,9 @@ func (p *bothProvider) Check(ctx context.Context, client *http.Client, ip, apiKe
 	}
 	merged := r1
 	merged.Provider = ProviderBoth
-	if r2.Score > merged.Score {
-		merged.Score = r2.Score
-		merged.RiskLevel = r2.RiskLevel
-	}
+	merged.Score = combineCrossScores(r1.Score, r1.IsProxy, r2.Score)
+	merged.RiskLevel = scoreToLevel(merged.Score)
+	merged.Tags = MergeTags(r1.Tags, r2.Tags)
 	return merged, nil
 }
 

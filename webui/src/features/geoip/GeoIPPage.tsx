@@ -11,7 +11,7 @@ import { useI18n } from "../../i18n";
 import { formatApiErrorMessage } from "../../lib/error-message";
 import { formatDateTime } from "../../lib/time";
 import { getRegionName } from "../nodes/regions";
-import { getBlocklistsStatus, refreshBlocklistsNow } from "../blockedIPs/api";
+import { getBlocklistsStatus, getOpenASNStatus, refreshBlocklistsNow, refreshOpenASNNow } from "../blockedIPs/api";
 import { getGeoIPStatus, lookupIP, updateGeoIPNow } from "./api";
 import type { GeoIPLookupResult } from "./types";
 
@@ -51,6 +51,23 @@ export function GeoIPPage() {
     onSuccess: async () => {
       await blocklistsQuery.refetch();
       showToast("success", t("开源黑名单库更新完成"));
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
+
+  const openASNQuery = useQuery({
+    queryKey: ["risk-openasn-status"],
+    queryFn: getOpenASNStatus,
+    refetchInterval: 60_000,
+  });
+
+  const updateOpenASNMutation = useMutation({
+    mutationFn: refreshOpenASNNow,
+    onSuccess: async () => {
+      await openASNQuery.refetch();
+      showToast("success", t("OpenASN 离线分类库更新完成"));
     },
     onError: (error) => {
       showToast("error", formatApiErrorMessage(error, t));
@@ -350,6 +367,82 @@ export function GeoIPPage() {
             </div>
           </Card>
         </div>
+      </Card>
+
+      <Card
+        className="platform-cards-container platform-directory-card"
+        style={{ display: "flex", flexDirection: "column", gap: "1rem", marginTop: "1rem" }}
+      >
+        <div className="list-card-header">
+          <div>
+            <h3>{t("OpenASN 离线分类库")}</h3>
+            <p>{t("本地 0ms 识别出口 IP 归属类型（住宅家宽 / 移动网络 / 机房 / VPN），无需消耗外部 API 额度。")}</p>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void openASNQuery.refetch()}
+            disabled={openASNQuery.isFetching}
+          >
+            <RefreshCw size={16} className={openASNQuery.isFetching ? "spin" : undefined} />
+            {t("刷新")}
+          </Button>
+        </div>
+
+        <Card className="geoip-status-card">
+          <div className="detail-header">
+            <div>
+              <h3>{t("OpenASN MMDB 状态")}</h3>
+              <p>{t("磁盘映射读取，几乎不占内存，文件约 13 MB")}</p>
+            </div>
+            <Database size={16} />
+          </div>
+
+          {openASNQuery.data?.last_error ? (
+            <div className="callout callout-error">
+              <AlertTriangle size={14} />
+              <span>{openASNQuery.data.last_error}</span>
+            </div>
+          ) : null}
+
+          <div className="geoip-status-grid">
+            <div className="geoip-kv">
+              <span>{t("库更新时间")}</span>
+              <p>{openASNQuery.data?.db_mtime ? formatDateTime(openASNQuery.data.db_mtime) : "-"}</p>
+            </div>
+            <div className="geoip-kv">
+              <span>{t("下次计划更新")}</span>
+              <p>
+                {openASNQuery.data?.next_scheduled_update
+                  ? formatDateTime(openASNQuery.data.next_scheduled_update)
+                  : "-"}
+              </p>
+            </div>
+            <div className="geoip-kv">
+              <span>{t("文件大小")}</span>
+              <p>
+                {openASNQuery.data?.file_size_bytes
+                  ? `${(openASNQuery.data.file_size_bytes / (1024 * 1024)).toFixed(2)} MB`
+                  : "-"}
+              </p>
+            </div>
+          </div>
+
+          <div className="geoip-actions">
+            <Badge variant={statusVariant(Boolean(openASNQuery.data?.loaded))}>
+              {openASNQuery.data?.loaded ? t("数据库已加载") : t("尚未下载（点击右侧立即更新下载）")}
+            </Badge>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void updateOpenASNMutation.mutateAsync()}
+              disabled={updateOpenASNMutation.isPending}
+            >
+              <ArrowDownToLine size={14} className={updateOpenASNMutation.isPending ? "spin" : undefined} />
+              {updateOpenASNMutation.isPending ? t("更新中...") : t("立即更新")}
+            </Button>
+          </div>
+        </Card>
       </Card>
     </section>
   );

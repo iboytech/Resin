@@ -337,6 +337,15 @@ Note: Once enabled, requests without authentication information are rejected ins
     "Region blacklist is temporarily bypassed (IP blacklist remains active). Region entries are preserved.",
   "接入端口": "Access Port",
   "接入端口必须在 0 到 65535 之间": "Access port must be between 0 and 65535",
+  "移动": "Mobile",
+  "OpenASN 离线分类库": "OpenASN Offline Classification DB",
+  "本地 0ms 识别出口 IP 归属类型（住宅家宽 / 移动网络 / 机房 / VPN），无需消耗外部 API 额度。":
+    "Local 0ms IP classification (residential / mobile / hosting / VPN) with zero external API quota usage.",
+  "OpenASN MMDB 状态": "OpenASN MMDB Status",
+  "磁盘映射读取，几乎不占内存，文件约 13 MB": "Memory-mapped from disk (~13 MB), minimal heap overhead",
+  "文件大小": "File Size",
+  "尚未下载（点击右侧立即更新下载）": "Not downloaded yet (click Update Now)",
+  "OpenASN 离线分类库更新完成": "OpenASN database updated",
   "0 表示沿用当前页面端口；通过 Nginx 等反代访问面板时，可填写 Resin 实际监听端口（如 {{port}}）供正向 HTTP/SOCKS5 预览使用。":
     "0 uses the current browser port. Behind a reverse proxy like Nginx, set Resin's actual listen port (e.g. {{port}}) for forward HTTP/SOCKS5 preview URLs.",
   "地区已拉黑": "Region Blocked",

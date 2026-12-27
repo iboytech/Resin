@@ -373,6 +373,25 @@ func HandleRefreshBlocklistsNow(cp *service.ControlPlaneService) http.HandlerFun
 	}
 }
 
+// HandleGetOpenASNStatus handles GET /api/v1/risk-check/openasn/status.
+func HandleGetOpenASNStatus(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		WriteJSON(w, http.StatusOK, cp.GetOpenASNStatus())
+	}
+}
+
+// HandleRefreshOpenASNNow handles POST /api/v1/risk-check/openasn/actions/update-now.
+func HandleRefreshOpenASNNow(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		status, err := cp.RefreshOpenASNNow(r.Context())
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, status)
+	}
+}
+
 // HandleListRiskCheckResults handles GET /api/v1/risk-check/results.
 func HandleListRiskCheckResults(cp *service.ControlPlaneService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

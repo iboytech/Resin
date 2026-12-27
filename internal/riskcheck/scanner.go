@@ -441,6 +441,138 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 		s.mu.Unlock()
 	}()
 
+	// Enrich result tags with local OpenASN classification when available (0ms mmap lookup).
+	enrichWithOpenASN := func(ipStr string, res Result) Result {
+		if addr, err := netip.ParseAddr(ipStr); err == nil {
+			if asnInfo, ok := LookupOpenASN(addr); ok {
+				res.Tags = MergeTags(res.Tags, asnInfo.Tags)
+				if asnInfo.IsProxy {
+					res.IsProxy = true
+				}
+			}
+		}
+		return res
+	}
+
+	commitResult := func(ipStr string, res Result) {
+		res = enrichWithOpenASN(ipStr, res)
+		checked++
+		parsedAddr, parseErr := netip.ParseAddr(ipStr)
+		isAllowed := parseErr == nil && platform.IsEgressIPAllowed(parsedAddr)
+		if !isAllowed && cfg.AutoBlock && res.Score >= cfg.Threshold && s.hooks.BlockIPs != nil {
+			if n, blockErr := s.hooks.BlockIPs([]string{ipStr}, cfg.EvictLeases); blockErr != nil {
+				lastErr = blockErr.Error()
+				log.Printf("[risk-check] auto-block %s failed: %v", ipStr, blockErr)
+			} else {
+				res.AutoBlocked = true
+				blockedCount += n
+				log.Printf("[risk-check] auto-blocked high-risk IP %s (score=%d, threshold=%d)", ipStr, res.Score, cfg.Threshold)
+			}
+		}
+		s.mu.Lock()
+		s.cache[ipStr] = res
+		s.currentDone++
+		s.mu.Unlock()
+		if checked%10 == 0 || res.AutoBlocked {
+			persistCache()
+		}
+	}
+
+	// Fast batch path for providers implementing BatchProvider (e.g. proxycheck.io 50 IPs/request).
+	if p, ok := GetProvider(cfg.Provider); ok {
+		if _, isBatch := p.(BatchProvider); isBatch && len(toCheck) > 1 {
+			const batchSize = 50
+			for start := 0; start < len(toCheck); start += batchSize {
+				if ctx.Err() != nil {
+					break
+				}
+				select {
+				case <-s.stopCh:
+					break
+				default:
+				}
+				if start > 0 {
+					select {
+					case <-time.After(1200 * time.Millisecond):
+					case <-ctx.Done():
+						break
+					case <-s.stopCh:
+						break
+					}
+					if ctx.Err() != nil {
+						break
+					}
+				}
+				end := start + batchSize
+				if end > len(toCheck) {
+					end = len(toCheck)
+				}
+				chunk := toCheck[start:end]
+				s.mu.Lock()
+				s.currentIP = fmt.Sprintf("%s (+%d)", chunk[0], len(chunk)-1)
+				s.mu.Unlock()
+
+				var batchRes map[string]Result
+				var batchErr error
+				if !directRateLimited || !cfg.ProxyOnRateLimit || s.hooks.NewProxyHTTPClient == nil {
+					batchRes, _, batchErr = s.client.CheckBatchWithClient(ctx, nil, chunk, cfg.Provider, cfg.APIKey)
+					if batchErr != nil && cfg.ProxyOnRateLimit && s.hooks.NewProxyHTTPClient != nil && isRateLimitOrBlockErr(batchErr) {
+						directRateLimited = true
+						log.Printf("[risk-check] direct batch query hit rate limit (%v), switching to proxy pool", batchErr)
+					}
+				}
+				if (batchErr != nil || batchRes == nil) && directRateLimited && cfg.ProxyOnRateLimit && s.hooks.NewProxyHTTPClient != nil {
+					for attempt := 0; attempt < 3; attempt++ {
+						proxyClient, cleanup, err := s.hooks.NewProxyHTTPClient(cfg.ProxyPlatformID)
+						if err != nil {
+							batchErr = err
+							break
+						}
+						resMap, _, err := s.client.CheckBatchWithClient(ctx, proxyClient, chunk, cfg.Provider, cfg.APIKey)
+						if cleanup != nil {
+							cleanup()
+						}
+						if err == nil {
+							batchRes = resMap
+							batchErr = nil
+							break
+						}
+						batchErr = err
+					}
+				}
+
+				if batchErr != nil {
+					lastErr = batchErr.Error()
+					log.Printf("[risk-check] batch %d..%d (%s) failed: %v", start, end, cfg.Provider, batchErr)
+					s.mu.Lock()
+					s.currentDone += len(chunk)
+					s.mu.Unlock()
+					continue
+				}
+				for _, ipStr := range chunk {
+					if res, found := batchRes[ipStr]; found {
+						commitResult(ipStr, res)
+					} else {
+						s.mu.Lock()
+						s.currentDone++
+						s.mu.Unlock()
+					}
+				}
+			}
+
+			s.mu.Lock()
+			s.lastScanAt = time.Now().UTC()
+			s.lastScanChecked = checked
+			s.lastScanBlocked = blockedCount
+			s.lastError = lastErr
+			s.mu.Unlock()
+			if checked > 0 || blockedCount > 0 {
+				persistCache()
+			}
+			return
+		}
+	}
+
 	lastUsedOnlineAPI := false
 	for i, ipStr := range toCheck {
 		select {
@@ -480,29 +612,7 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 			s.mu.Unlock()
 			continue
 		}
-		checked++
-		parsedAddr, parseErr := netip.ParseAddr(ipStr)
-		isAllowed := parseErr == nil && platform.IsEgressIPAllowed(parsedAddr)
-		if !isAllowed && cfg.AutoBlock && res.Score >= cfg.Threshold && s.hooks.BlockIPs != nil {
-			if n, blockErr := s.hooks.BlockIPs([]string{ipStr}, cfg.EvictLeases); blockErr != nil {
-				lastErr = blockErr.Error()
-				log.Printf("[risk-check] auto-block %s failed: %v", ipStr, blockErr)
-			} else {
-				res.AutoBlocked = true
-				blockedCount += n
-				log.Printf("[risk-check] auto-blocked high-risk IP %s (score=%d, threshold=%d)", ipStr, res.Score, cfg.Threshold)
-			}
-		}
-
-		s.mu.Lock()
-		s.cache[ipStr] = res
-		s.currentDone++
-		s.mu.Unlock()
-
-		// Periodically flush cache so progress survives restarts mid-scan.
-		if checked%10 == 0 || res.AutoBlocked {
-			persistCache()
-		}
+		commitResult(ipStr, res)
 	}
 
 	s.mu.Lock()
@@ -554,6 +664,12 @@ func (s *Scanner) CheckIPNow(ctx context.Context, rawIP string) (Result, error) 
 	}
 	if err != nil {
 		return Result{}, err
+	}
+	if asnInfo, ok := LookupOpenASN(addr.Unmap()); ok {
+		res.Tags = MergeTags(res.Tags, asnInfo.Tags)
+		if asnInfo.IsProxy {
+			res.IsProxy = true
+		}
 	}
 
 	if !platform.IsEgressIPAllowed(addr.Unmap()) && cfg.AutoBlock && res.Score >= cfg.Threshold && s.hooks.BlockIPs != nil {

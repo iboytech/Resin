@@ -13,6 +13,7 @@ import (
 	"github.com/Resinat/Resin/internal/model"
 	"github.com/Resinat/Resin/internal/node"
 	"github.com/Resinat/Resin/internal/platform"
+	"github.com/Resinat/Resin/internal/riskcheck"
 	"github.com/Resinat/Resin/internal/state"
 )
 
@@ -710,6 +711,9 @@ func (s *ControlPlaneService) nodeEntryToSummary(h node.Hash, entry *node.NodeEn
 				ns.IPRiskTags = risk.Tags
 				ns.IPRiskBlacklists = risk.Blacklists
 			}
+		}
+		if asnInfo, ok := riskcheck.LookupOpenASN(egressIP); ok {
+			ns.IPRiskTags = riskcheck.MergeTags(ns.IPRiskTags, asnInfo.Tags)
 		}
 	}
 
