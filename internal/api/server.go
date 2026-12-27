@@ -149,6 +149,8 @@ func NewServerWithAddress(
 		authed.Handle("POST /api/v1/risk-check/actions/scan-now", HandleTriggerRiskCheckScan(cp))
 		authed.Handle("POST /api/v1/risk-check/actions/check-ip", HandleCheckRiskIPNow(cp))
 		authed.Handle("GET /api/v1/risk-check/results", HandleListRiskCheckResults(cp))
+		authed.Handle("GET /api/v1/risk-check/blocklists/status", HandleGetBlocklistsStatus(cp))
+		authed.Handle("POST /api/v1/risk-check/blocklists/actions/update-now", HandleRefreshBlocklistsNow(cp))
 	}
 
 	// Request log endpoints (always registered if repo is available).

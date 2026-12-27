@@ -584,6 +584,20 @@ func (s *ControlPlaneService) CheckRiskIPNow(ctx context.Context, ip string) (ri
 	return res, nil
 }
 
+// GetBlocklistsStatus returns the open-source blocklists resource status.
+func (s *ControlPlaneService) GetBlocklistsStatus() riskcheck.BlocklistsStatus {
+	return riskcheck.GetBlocklistsStatus()
+}
+
+// RefreshBlocklistsNow forces an immediate refresh of open-source blocklists.
+func (s *ControlPlaneService) RefreshBlocklistsNow(ctx context.Context) (riskcheck.BlocklistsStatus, error) {
+	status, err := riskcheck.RefreshBlocklistsNow(ctx)
+	if err != nil {
+		return status, internal("refresh blocklists", err)
+	}
+	return status, nil
+}
+
 // ListRiskCheckResults returns cached risk scan entries, filling missing country codes from local GeoIP.
 func (s *ControlPlaneService) ListRiskCheckResults(highOnly bool) ([]riskcheck.Result, error) {
 	if s == nil || s.RiskScanner == nil {

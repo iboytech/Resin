@@ -96,3 +96,23 @@ export type RiskCheckResultsResponse = {
   items: RiskCheckResult[];
   total: number;
 };
+
+export type BlocklistFeedStatus = {
+  name: string;
+  url: string;
+  ips: number;
+  cidrs: number;
+  loaded: boolean;
+  error?: string;
+};
+
+export type BlocklistsStatus = {
+  loaded: boolean;
+  loaded_feeds: number;
+  total_feeds: number;
+  ip_count: number;
+  cidr_count: number;
+  refreshed_at: string;
+  next_scheduled_update: string;
+  feeds: BlocklistFeedStatus[];
+};

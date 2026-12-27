@@ -69,6 +69,26 @@ type blocklistPrefix struct {
 	mask   uint16
 }
 
+type BlocklistFeedStatus struct {
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	IPs    int    `json:"ips"`
+	CIDRs  int    `json:"cidrs"`
+	Loaded bool   `json:"loaded"`
+	Error  string `json:"error,omitempty"`
+}
+
+type BlocklistsStatus struct {
+	Loaded              bool                  `json:"loaded"`
+	LoadedFeeds         int                   `json:"loaded_feeds"`
+	TotalFeeds          int                   `json:"total_feeds"`
+	IPCount             int                   `json:"ip_count"`
+	CIDRCount           int                   `json:"cidr_count"`
+	RefreshedAt         string                `json:"refreshed_at"`
+	NextScheduledUpdate string                `json:"next_scheduled_update"`
+	Feeds               []BlocklistFeedStatus `json:"feeds"`
+}
+
 type blocklistSnapshot struct {
 	ips          map[netip.Addr]uint16
 	prefixes     []blocklistPrefix
@@ -76,6 +96,7 @@ type blocklistSnapshot struct {
 	totalFeeds   int
 	refreshedAt  time.Time
 	partialError bool
+	feedStats    []BlocklistFeedStatus
 }
 
 type blocklistEngine struct {
@@ -102,12 +123,22 @@ func (e *blocklistEngine) EnsureFresh(ctx context.Context, client *http.Client) 
 	if snap := e.snap.Load(); snap != nil && !e.needsRefresh(snap) {
 		return snap, nil
 	}
+	return e.refresh(ctx, client, false)
+}
 
+// ForceRefresh unconditionally re-fetches all open-source blocklist feeds.
+func (e *blocklistEngine) ForceRefresh(ctx context.Context, client *http.Client) (*blocklistSnapshot, error) {
+	return e.refresh(ctx, client, true)
+}
+
+func (e *blocklistEngine) refresh(ctx context.Context, client *http.Client, force bool) (*blocklistSnapshot, error) {
 	e.refreshMu.Lock()
 	defer e.refreshMu.Unlock()
 
-	if snap := e.snap.Load(); snap != nil && !e.needsRefresh(snap) {
-		return snap, nil
+	if !force {
+		if snap := e.snap.Load(); snap != nil && !e.needsRefresh(snap) {
+			return snap, nil
+		}
 	}
 
 	if client == nil {
@@ -118,6 +149,7 @@ func (e *blocklistEngine) EnsureFresh(ctx context.Context, client *http.Client) 
 	prefixMasks := make(map[netip.Prefix]uint16, 4096)
 	loaded := 0
 	var lastErr error
+	feedStats := make([]BlocklistFeedStatus, 0, len(e.feeds))
 
 	for idx, feed := range e.feeds {
 		if idx >= 16 {
@@ -125,18 +157,25 @@ func (e *blocklistEngine) EnsureFresh(ctx context.Context, client *http.Client) 
 		}
 		bit := uint16(1 << idx)
 		nIPs, nCIDRs, err := fetchAndParseFeed(ctx, client, feed, bit, ips, prefixMasks)
+		stat := BlocklistFeedStatus{
+			Name:  feed.Name,
+			URL:   feed.URL,
+			IPs:   nIPs,
+			CIDRs: nCIDRs,
+		}
 		if err != nil {
 			lastErr = err
+			stat.Error = err.Error()
 			log.Printf("[risk-check] blocklist feed %s failed: %v", feed.Name, err)
-			continue
+		} else {
+			stat.Loaded = true
+			loaded++
 		}
-		loaded++
-		_ = nIPs
-		_ = nCIDRs
+		feedStats = append(feedStats, stat)
 	}
 
 	if loaded == 0 {
-		if prev := e.snap.Load(); prev != nil {
+		if prev := e.snap.Load(); prev != nil && !force {
 			return prev, nil
 		}
 		if lastErr != nil {
@@ -157,10 +196,59 @@ func (e *blocklistEngine) EnsureFresh(ctx context.Context, client *http.Client) 
 		totalFeeds:   len(e.feeds),
 		refreshedAt:  time.Now().UTC(),
 		partialError: loaded < len(e.feeds),
+		feedStats:    feedStats,
 	}
 	e.snap.Store(next)
 	log.Printf("[risk-check] blocklists refreshed: feeds=%d/%d ips=%d cidrs=%d", loaded, len(e.feeds), len(ips), len(prefixes))
 	return next, nil
+}
+
+// Status returns the current in-memory open-source blocklists status for UI/API display.
+func (e *blocklistEngine) Status() BlocklistsStatus {
+	snap := e.snap.Load()
+	if snap == nil {
+		feeds := make([]BlocklistFeedStatus, 0, len(e.feeds))
+		for _, f := range e.feeds {
+			feeds = append(feeds, BlocklistFeedStatus{
+				Name: f.Name,
+				URL:  f.URL,
+			})
+		}
+		return BlocklistsStatus{
+			Loaded:     false,
+			TotalFeeds: len(e.feeds),
+			Feeds:      feeds,
+		}
+	}
+	nextUpdate := snap.refreshedAt.Add(e.refreshInterval)
+	if snap.partialError {
+		nextUpdate = snap.refreshedAt.Add(e.retryInterval)
+	}
+	feeds := make([]BlocklistFeedStatus, len(snap.feedStats))
+	copy(feeds, snap.feedStats)
+	return BlocklistsStatus{
+		Loaded:              true,
+		LoadedFeeds:         snap.loadedFeeds,
+		TotalFeeds:          snap.totalFeeds,
+		IPCount:             len(snap.ips),
+		CIDRCount:           len(snap.prefixes),
+		RefreshedAt:         snap.refreshedAt.UTC().Format(time.RFC3339),
+		NextScheduledUpdate: nextUpdate.UTC().Format(time.RFC3339),
+		Feeds:               feeds,
+	}
+}
+
+// GetBlocklistsStatus returns the status of the built-in open-source blocklists engine.
+func GetBlocklistsStatus() BlocklistsStatus {
+	return defaultBlocklistEngine.Status()
+}
+
+// RefreshBlocklistsNow forces an immediate refresh of all built-in open-source blocklist feeds.
+func RefreshBlocklistsNow(ctx context.Context) (BlocklistsStatus, error) {
+	if _, err := defaultBlocklistEngine.ForceRefresh(ctx, nil); err != nil {
+		return defaultBlocklistEngine.Status(), err
+	}
+	return defaultBlocklistEngine.Status(), nil
 }
 
 func (e *blocklistEngine) needsRefresh(snap *blocklistSnapshot) bool {

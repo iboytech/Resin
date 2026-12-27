@@ -10,6 +10,7 @@ import type {
   RiskCheckConfigResponse,
   RiskCheckResult,
   RiskCheckResultsResponse,
+  BlocklistsStatus,
 } from "./types";
 
 const basePath = "/api/v1/blocked-ips";
@@ -141,6 +142,16 @@ export async function checkRiskIPNow(ip: string): Promise<RiskCheckResult> {
   return apiRequest<RiskCheckResult>(`${riskCheckBasePath}/actions/check-ip`, {
     method: "POST",
     body: { ip },
+  });
+}
+
+export async function getBlocklistsStatus(): Promise<BlocklistsStatus> {
+  return apiRequest<BlocklistsStatus>(`${riskCheckBasePath}/blocklists/status`);
+}
+
+export async function refreshBlocklistsNow(): Promise<BlocklistsStatus> {
+  return apiRequest<BlocklistsStatus>(`${riskCheckBasePath}/blocklists/actions/update-now`, {
+    method: "POST",
   });
 }
 

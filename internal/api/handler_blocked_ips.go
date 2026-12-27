@@ -318,6 +318,25 @@ func HandleCheckRiskIPNow(cp *service.ControlPlaneService) http.HandlerFunc {
 	}
 }
 
+// HandleGetBlocklistsStatus handles GET /api/v1/risk-check/blocklists/status.
+func HandleGetBlocklistsStatus(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		WriteJSON(w, http.StatusOK, cp.GetBlocklistsStatus())
+	}
+}
+
+// HandleRefreshBlocklistsNow handles POST /api/v1/risk-check/blocklists/actions/update-now.
+func HandleRefreshBlocklistsNow(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		status, err := cp.RefreshBlocklistsNow(r.Context())
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, status)
+	}
+}
+
 // HandleListRiskCheckResults handles GET /api/v1/risk-check/results.
 func HandleListRiskCheckResults(cp *service.ControlPlaneService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
