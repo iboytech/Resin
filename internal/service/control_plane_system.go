@@ -91,6 +91,7 @@ var runtimeConfigAllowedFields = map[string]bool{
 	"latency_decay_window":                     true,
 	"cache_flush_interval":                     true,
 	"cache_flush_dirty_threshold":              true,
+	"proxy_preview_port":                       true,
 }
 
 var platformPatchAllowedFields = map[string]bool{
@@ -238,6 +239,9 @@ func validateRuntimeConfig(cfg *config.RuntimeConfig) *ServiceError {
 	}
 	if cfg.CacheFlushDirtyThreshold < 0 {
 		return invalidArg("cache_flush_dirty_threshold: must be non-negative")
+	}
+	if cfg.ProxyPreviewPort < 0 || cfg.ProxyPreviewPort > 65535 {
+		return invalidArg("proxy_preview_port: must be between 0 and 65535")
 	}
 	// Request log bytes fields must be non-negative.
 	if cfg.ReverseProxyLogReqHeadersMaxBytes < 0 {

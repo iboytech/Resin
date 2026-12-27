@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { useI18n } from "../../i18n";
-import { getEnvConfig } from "../systemConfig/api";
+import { getEnvConfig, getSystemConfig } from "../systemConfig/api";
 
 const PROXY_TOKEN_STORAGE_KEY = "resin_proxy_token";
 const TOKEN_PLACEHOLDER = "<token>";
@@ -195,11 +195,27 @@ export function PlatformAccessPanel({ platformName }: PlatformAccessPanelProps) 
     staleTime: 60_000,
   });
 
+  const sysConfigQuery = useQuery({
+    queryKey: ["system-config"],
+    queryFn: getSystemConfig,
+    staleTime: 30_000,
+  });
+
   const env = envQuery.data;
   const proxyTokenSet = env?.proxy_token_set ?? true;
   const endpoint = currentProxyEndpoint(env?.resin_port ?? 2260);
   const host = endpoint.host;
   const scheme = endpoint.scheme;
+  const previewPort = sysConfigQuery.data?.proxy_preview_port ?? 0;
+  const forwardEndpoint = useMemo<ProxyEndpoint>(() => {
+    if (previewPort > 0 && typeof window !== "undefined" && window.location.hostname) {
+      return {
+        scheme: "http",
+        host: formatHostWithPort(window.location.hostname, previewPort),
+      };
+    }
+    return endpoint;
+  }, [endpoint, previewPort]);
 
   const handleTokenChange = (value: string) => {
     setToken(value);
@@ -224,9 +240,10 @@ export function PlatformAccessPanel({ platformName }: PlatformAccessPanelProps) 
     const forwardCredential = forwardToken ? `${identityRaw}:${forwardToken}` : identityRaw;
     const userInfo = forwardToken ? `${identityEnc}:${encodeSegment(forwardToken)}` : identityEnc;
 
-    const fwdScheme = forwardProxyScheme(endpoint);
-    const httpForward = `${fwdScheme}://${userInfo}@${host}`;
-    const socksForward = `socks5h://${userInfo}@${host}`;
+    const fwdScheme = forwardProxyScheme(forwardEndpoint);
+    const fwdHost = forwardEndpoint.host;
+    const httpForward = `${fwdScheme}://${userInfo}@${fwdHost}`;
+    const socksForward = `socks5h://${userInfo}@${fwdHost}`;
 
     const reverseTokenSeg = proxyTokenSet ? encodeSegment(tokenRaw || TOKEN_PLACEHOLDER) : "";
     const parsed = parseTarget(target);
@@ -237,7 +254,7 @@ export function PlatformAccessPanel({ platformName }: PlatformAccessPanelProps) 
     const curlForward = [
       "curl",
       "-x",
-      shellQuote(`${fwdScheme}://${host}`),
+      shellQuote(`${fwdScheme}://${fwdHost}`),
       "-U",
       shellQuote(forwardCredential),
       shellQuote("https://api.ipify.org"),
@@ -245,7 +262,7 @@ export function PlatformAccessPanel({ platformName }: PlatformAccessPanelProps) 
     const curlReverse = reverseUrl ? `curl ${shellQuote(reverseUrl)}` : "";
 
     return { httpForward, socksForward, reverseUrl, curlForward, curlReverse };
-  }, [platformName, account, token, proxyTokenSet, endpoint, host, scheme, target]);
+  }, [platformName, account, token, proxyTokenSet, forwardEndpoint, host, scheme, target]);
 
   const copyLabel = t("复制");
   const copiedLabel = t("已复制");
@@ -253,7 +270,7 @@ export function PlatformAccessPanel({ platformName }: PlatformAccessPanelProps) 
   const tokenInputValue = proxyTokenSet ? token : "";
   // SOCKS5 has no TLS layer: when the page is served over https the same
   // host:port is a TLS terminator, so the plaintext SOCKS5 URL cannot connect.
-  const socksUnreachableOverHttps = scheme === "https";
+  const socksUnreachableOverHttps = forwardEndpoint.scheme === "https";
 
   return (
     <section className="platform-detail-tabpanel platform-access-section">

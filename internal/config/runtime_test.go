@@ -105,6 +105,7 @@ func TestRuntimeConfig_JSONFieldNames(t *testing.T) {
 		"latency_decay_window",
 		"cache_flush_interval",
 		"cache_flush_dirty_threshold",
+		"proxy_preview_port",
 	}
 
 	for _, key := range expectedKeys {

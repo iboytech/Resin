@@ -15,6 +15,7 @@ export type RuntimeConfig = {
   latency_decay_window: string;
   cache_flush_interval: string;
   cache_flush_dirty_threshold: number;
+  proxy_preview_port: number;
 };
 
 export type EnvConfig = {

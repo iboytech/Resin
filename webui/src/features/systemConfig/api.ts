@@ -20,6 +20,7 @@ const DEFAULT_CONFIG: RuntimeConfig = {
   latency_decay_window: "",
   cache_flush_interval: "",
   cache_flush_dirty_threshold: 0,
+  proxy_preview_port: 0,
 };
 
 function asNumber(raw: unknown, fallback: number): number {
@@ -79,6 +80,7 @@ function normalizeRuntimeConfig(raw: Partial<RuntimeConfig> | null | undefined):
       raw.cache_flush_dirty_threshold,
       DEFAULT_CONFIG.cache_flush_dirty_threshold,
     ),
+    proxy_preview_port: asNumber(raw.proxy_preview_port, DEFAULT_CONFIG.proxy_preview_port),
   };
 }
 

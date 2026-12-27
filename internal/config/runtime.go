@@ -30,6 +30,9 @@ type RuntimeConfig struct {
 	// Persistence
 	CacheFlushInterval       Duration `json:"cache_flush_interval"`
 	CacheFlushDirtyThreshold int      `json:"cache_flush_dirty_threshold"`
+
+	// Access preview
+	ProxyPreviewPort int `json:"proxy_preview_port"`
 }
 
 // NewDefaultRuntimeConfig returns a RuntimeConfig populated with the default

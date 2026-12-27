@@ -335,6 +335,10 @@ Note: Once enabled, requests without authentication information are rejected ins
     "IP blacklist is temporarily bypassed (region blacklist remains active). Entries and scan results are preserved.",
   "地区黑名单已临时放开（出口 IP 黑名单仍生效）：被屏蔽地区已暂时恢复可用，地区名单完整保留。":
     "Region blacklist is temporarily bypassed (IP blacklist remains active). Region entries are preserved.",
+  "正向代理接入端口": "Forward Proxy Preview Port",
+  "正向代理接入端口必须在 0 到 65535 之间": "Forward proxy preview port must be between 0 and 65535",
+  "0 表示沿用当前页面端口；通过 Nginx 等反代访问面板时，可填写 Resin 实际监听端口（如 {{port}}）供正向 HTTP/SOCKS5 预览使用。":
+    "0 uses the current browser port. Behind a reverse proxy like Nginx, set Resin's actual listen port (e.g. {{port}}) for forward HTTP/SOCKS5 preview URLs.",
   "地区已拉黑": "Region Blocked",
   "命中全局黑名单，所有平台不可路由": "Matched global blacklist; excluded from all platforms",
   "命中开源黑名单": "Matched open-source blocklist",
