@@ -950,9 +950,9 @@ export function DashboardPage() {
             <Badge className="dashboard-kpi-badge" variant={nodeHealthRate >= 0.75 ? "success" : "warning"}>
               {formatCount(uniqueHealthyEgressIPs)} IP
             </Badge>
-            <Badge className="dashboard-kpi-badge" variant={blockedEgressIPs > 0 ? "danger" : "neutral"}>
+            <span className={`dashboard-kpi-badge-sub${blockedEgressIPs > 0 ? " is-blocked" : ""}`}>
               {t("已拉黑")} {formatCount(blockedEgressIPs)} IP
-            </Badge>
+            </span>
           </div>
         </Card>
 
