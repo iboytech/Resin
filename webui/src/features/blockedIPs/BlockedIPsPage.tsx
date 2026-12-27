@@ -8,6 +8,7 @@ import { Card } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
 import { Input } from "../../components/ui/Input";
 import { OffsetPagination } from "../../components/ui/OffsetPagination";
+import { SearchableSelect } from "../../components/ui/SearchableSelect";
 import { Select } from "../../components/ui/Select";
 import { Switch } from "../../components/ui/Switch";
 import { Textarea } from "../../components/ui/Textarea";
@@ -75,8 +76,6 @@ export function BlockedIPsPage() {
   const [bulkText, setBulkText] = useState("");
 
   const [selectedRegions, setSelectedRegions] = useState<string[]>([]);
-  const [regionPickerCode, setRegionPickerCode] = useState("");
-  const [regionSearch, setRegionSearch] = useState("");
   const [regionEvictLeases, setRegionEvictLeases] = useState(true);
   const [regionDirty, setRegionDirty] = useState(false);
 
@@ -103,15 +102,22 @@ export function BlockedIPsPage() {
   const queryClient = useQueryClient();
 
   const allRegions = useMemo(() => getAllRegions(), []);
-  const filteredRegions = useMemo(() => {
-    const q = regionSearch.trim().toLowerCase();
-    if (!q) {
-      return allRegions;
-    }
-    return allRegions.filter(
-      (opt) => opt.code.toLowerCase().includes(q) || opt.name.toLowerCase().includes(q),
-    );
-  }, [allRegions, regionSearch]);
+  const regionSelectOptions = useMemo(
+    () =>
+      allRegions.map((opt) => {
+        const upper = opt.code.toUpperCase();
+        const flag =
+          upper.length === 2 && /^[A-Z]{2}$/.test(upper)
+            ? String.fromCodePoint(...[...upper].map((c) => c.charCodeAt(0) + 127397)) + " "
+            : "";
+        return {
+          value: opt.code.toLowerCase(),
+          label: `${flag}${opt.name}`,
+          keywords: `${opt.code} ${opt.name}`,
+        };
+      }),
+    [allRegions],
+  );
 
   const listQuery = useQuery({
     queryKey: ["blocked-ips", search],
@@ -449,8 +455,8 @@ export function BlockedIPsPage() {
     setSelectedRegions((prev) => prev.filter((item) => item !== lower));
   };
 
-  const addRegionFromPicker = () => {
-    const lower = regionPickerCode.trim().toLowerCase();
+  const addRegionCode = (code: string) => {
+    const lower = code.trim().toLowerCase();
     if (!lower) {
       return;
     }
@@ -458,7 +464,6 @@ export function BlockedIPsPage() {
       setRegionDirty(true);
       setSelectedRegions((prev) => [...prev, lower].sort());
     }
-    setRegionPickerCode("");
   };
 
   const regionCodeToFlag = (code: string) => {
@@ -826,40 +831,15 @@ export function BlockedIPsPage() {
         </div>
 
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <div style={{ position: "relative", flex: "0 1 200px", minWidth: 160 }}>
-            <Search
-              size={14}
-              style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", opacity: 0.55, pointerEvents: "none" }}
-            />
-            <Input
-              style={{ paddingLeft: 30 }}
-              value={regionSearch}
-              onChange={(e) => setRegionSearch(e.target.value)}
-              placeholder={t("搜索国家/地区或代码")}
-            />
-          </div>
-          <Select
-            style={{ flex: "1 1 240px", maxWidth: 360 }}
-            value={regionPickerCode}
-            onChange={(e) => setRegionPickerCode(e.target.value)}
-          >
-            <option value="">{t("选择要拉黑的国家/地区")}</option>
-            {filteredRegions.map((opt) => (
-              <option key={opt.code} value={opt.code.toLowerCase()}>
-                {regionCodeToFlag(opt.code)} {opt.name}
-              </option>
-            ))}
-          </Select>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={!regionPickerCode}
-            onClick={addRegionFromPicker}
-          >
-            <Plus size={14} />
-            {t("添加")}
-          </Button>
+          <SearchableSelect
+            style={{ flex: "1 1 260px", maxWidth: 420 }}
+            value=""
+            options={regionSelectOptions}
+            placeholder={t("选择或搜索要拉黑的国家/地区")}
+            searchPlaceholder={t("输入国家/地区名称或代码（如 伊朗 / IR）")}
+            emptyText={t("无匹配项")}
+            onChange={(code) => addRegionCode(code)}
+          />
         </div>
 
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", minHeight: 28 }}>
