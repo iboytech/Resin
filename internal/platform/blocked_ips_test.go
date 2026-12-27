@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/Resinat/Resin/internal/node"
 )
@@ -152,7 +151,7 @@ func TestBlockedRegionsAndPlatformExclusion(t *testing.T) {
 	}
 }
 
-func TestPlatformFixedEgressFallbackLifecycle(t *testing.T) {
+func TestPlatformFixedEgressPreservesRoutableView(t *testing.T) {
 	if err := SetPlatformFixedIPsFilePath(""); err != nil {
 		t.Fatalf("SetPlatformFixedIPsFilePath: %v", err)
 	}
@@ -160,7 +159,7 @@ func TestPlatformFixedEgressFallbackLifecycle(t *testing.T) {
 		_, _ = SetPlatformFixedEgressIP("p-fb", "", false)
 	})
 
-	p := NewPlatform("p-fb", "FallbackTest", nil, nil)
+	p := NewPlatform("p-fb", "PinPreservesView", nil, nil)
 	hPin := makeHash(`{"id":"pin"}`)
 	ePin := makeFullyRoutableEntry(hPin, "sub1")
 	ePin.SetEgressIP(netip.MustParseAddr("198.51.100.1"))
@@ -169,46 +168,18 @@ func TestPlatformFixedEgressFallbackLifecycle(t *testing.T) {
 	eOther := makeFullyRoutableEntry(hOther, "sub1")
 	eOther.SetEgressIP(netip.MustParseAddr("198.51.100.2"))
 
-	entries := map[node.Hash]*node.NodeEntry{hPin: ePin, hOther: eOther}
-	poolRange := func(fn func(node.Hash, *node.NodeEntry) bool) {
-		for h, e := range entries {
-			if !fn(h, e) {
-				return
-			}
-		}
-	}
-	getEntry := func(h node.Hash) (*node.NodeEntry, bool) {
-		e, ok := entries[h]
-		return e, ok
-	}
-
 	if _, err := SetPlatformFixedEgressIP("p-fb", "198.51.100.1", true); err != nil {
 		t.Fatalf("SetPlatformFixedEgressIP: %v", err)
 	}
 
-	// 1. Pinned node healthy -> strict mode (only pinned node).
-	p.FullRebuild(poolRange, alwaysLookup, usGeoLookup)
-	if p.FixedEgressFallbackActive() || !p.View().Contains(hPin) || p.View().Contains(hOther) {
-		t.Fatalf("expected strict mode with only pinned node, fallback=%v size=%d", p.FixedEgressFallbackActive(), p.View().Size())
-	}
+	p.FullRebuild(func(fn func(node.Hash, *node.NodeEntry) bool) {
+		fn(hPin, ePin)
+		fn(hOther, eOther)
+	}, alwaysLookup, usGeoLookup)
 
-	// 2. Pinned node fails -> NotifyDirtyNeedsRebuild requests rebuild -> enters fallback mode.
-	ePin.CircuitOpenSince.Store(time.Now().UnixNano())
-	if !p.NotifyDirtyNeedsRebuild(hPin, getEntry, alwaysLookup, usGeoLookup) {
-		t.Fatalf("expected rebuild signal when pinned node fails")
-	}
-	p.FullRebuild(poolRange, alwaysLookup, usGeoLookup)
-	if !p.FixedEgressFallbackActive() || !p.View().Contains(hOther) || p.View().Contains(hPin) {
-		t.Fatalf("expected fallback mode with other node, fallback=%v size=%d", p.FixedEgressFallbackActive(), p.View().Size())
-	}
-
-	// 3. Pinned node recovers -> NotifyDirtyNeedsRebuild requests rebuild -> returns to strict mode.
-	ePin.CircuitOpenSince.Store(0)
-	if !p.NotifyDirtyNeedsRebuild(hPin, getEntry, alwaysLookup, usGeoLookup) {
-		t.Fatalf("expected rebuild signal when pinned node recovers")
-	}
-	p.FullRebuild(poolRange, alwaysLookup, usGeoLookup)
-	if p.FixedEgressFallbackActive() || !p.View().Contains(hPin) || p.View().Contains(hOther) {
-		t.Fatalf("expected return to strict mode, fallback=%v size=%d", p.FixedEgressFallbackActive(), p.View().Size())
+	// Pinning an egress IP must not shrink the platform's routable view; routing
+	// prioritizes the pinned IP while keeping all eligible nodes visible.
+	if p.View().Size() != 2 || !p.View().Contains(hPin) || !p.View().Contains(hOther) {
+		t.Fatalf("expected all 2 eligible nodes to stay in routable view, got size=%d", p.View().Size())
 	}
 }

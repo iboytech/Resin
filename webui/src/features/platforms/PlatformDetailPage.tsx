@@ -77,7 +77,6 @@ export function PlatformDetailPage() {
   const [debouncedLeaseSearch, setDebouncedLeaseSearch] = useState("");
   const [fixedIPInput, setFixedIPInput] = useState("");
   const [fixedIPFallback, setFixedIPFallback] = useState(false);
-  const [fixedIPEvictLeases, setFixedIPEvictLeases] = useState(true);
   const { toasts, showToast, dismissToast } = useToast();
   const queryClient = useQueryClient();
   const formatPlatformMutationError = (error: unknown) => {
@@ -209,10 +208,25 @@ export function PlatformDetailPage() {
         throw new Error("平台不存在或已被删除");
       }
 
-      return updatePlatform(platform.id, toPlatformUpdateInput(formData));
+      const updated = await updatePlatform(platform.id, toPlatformUpdateInput(formData));
+      const nextFixedIP = fixedIPInput.trim();
+      const fixedChanged = nextFixedIP !== currentFixedIP || (nextFixedIP !== "" && fixedIPFallback !== currentFixedFallback);
+      if (fixedChanged) {
+        if (nextFixedIP === "") {
+          await clearPlatformFixedEgressIP(platform.id);
+        } else {
+          await setPlatformFixedEgressIP(platform.id, nextFixedIP, fixedIPFallback, true);
+        }
+      }
+      return updated;
     },
     onSuccess: async (updated) => {
-      await invalidatePlatform(updated.id);
+      await Promise.all([
+        invalidatePlatform(updated.id),
+        queryClient.invalidateQueries({ queryKey: ["platform-fixed-egress-ip", updated.id] }),
+        queryClient.invalidateQueries({ queryKey: ["platform-leases", updated.id] }),
+        queryClient.invalidateQueries({ queryKey: ["platform-monitor"] }),
+      ]);
       editForm.reset(platformToFormValues(updated));
       showToast("success", t("平台 {{name}} 已更新", { name: updated.name }));
     },
@@ -274,66 +288,6 @@ export function PlatformDetailPage() {
         ]);
       }
       showToast("success", t("账号 {{account}} 的租约已释放", { account: lease.account }));
-    },
-    onError: (error) => {
-      showToast("error", formatApiErrorMessage(error, t));
-    },
-  });
-
-  const setFixedIPMutation = useMutation({
-    mutationFn: async () => {
-      if (!platform) {
-        throw new Error("平台不存在或已被删除");
-      }
-      const trimmed = fixedIPInput.trim();
-      if (!trimmed) {
-        throw new Error("请输入要固定的出口 IP");
-      }
-      return setPlatformFixedEgressIP(platform.id, trimmed, fixedIPFallback, fixedIPEvictLeases);
-    },
-    onSuccess: async (resp) => {
-      if (platform) {
-        await Promise.all([
-          invalidatePlatform(platform.id),
-          queryClient.invalidateQueries({ queryKey: ["platform-fixed-egress-ip", platform.id] }),
-          queryClient.invalidateQueries({ queryKey: ["platform-leases", platform.id] }),
-          queryClient.invalidateQueries({ queryKey: ["platform-monitor"] }),
-        ]);
-      }
-      showToast(
-        "success",
-        t("已临时固定出口 IP：{{ip}}（可路由节点 {{count}}，释放租约 {{evicted}}）", {
-          ip: resp.fixed_egress_ip,
-          count: resp.routable_node_count,
-          evicted: resp.evicted_leases ?? 0,
-        }),
-      );
-    },
-    onError: (error) => {
-      showToast("error", formatApiErrorMessage(error, t));
-    },
-  });
-
-  const clearFixedIPMutation = useMutation({
-    mutationFn: async () => {
-      if (!platform) {
-        throw new Error("平台不存在或已被删除");
-      }
-      return clearPlatformFixedEgressIP(platform.id);
-    },
-    onSuccess: async (resp) => {
-      if (platform) {
-        await Promise.all([
-          invalidatePlatform(platform.id),
-          queryClient.invalidateQueries({ queryKey: ["platform-fixed-egress-ip", platform.id] }),
-          queryClient.invalidateQueries({ queryKey: ["platform-monitor"] }),
-        ]);
-      }
-      setFixedIPInput("");
-      showToast(
-        "success",
-        t("已取消临时固定出口 IP（当前可路由节点 {{count}}）", { count: resp.routable_node_count }),
-      );
     },
     onError: (error) => {
       showToast("error", formatApiErrorMessage(error, t));
@@ -619,98 +573,6 @@ export function PlatformDetailPage() {
                 aria-labelledby="platform-tab-config"
                 className="platform-detail-tabpanel"
               >
-                <div
-                  style={{
-                    border: "1px solid var(--border-subtle, #e2e8f0)",
-                    borderRadius: 10,
-                    padding: 16,
-                    marginBottom: 20,
-                    background: "var(--surface-subtle, rgba(148, 163, 184, 0.06))",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <h4 style={{ margin: 0 }}>{t("固定出口 IP")}</h4>
-                      {currentFixedIP ? (
-                        currentFixedFallbackActive ? (
-                          <Badge variant="danger">{t("已回退（固定 IP {{ip}} 暂无可用节点）", { ip: currentFixedIP })}</Badge>
-                        ) : (
-                          <Badge variant="warning">{t("已固定：{{ip}}", { ip: currentFixedIP })}</Badge>
-                        )
-                      ) : (
-                        <Badge variant="neutral">{t("未启用")}</Badge>
-                      )}
-                    </div>
-                    <div style={{ display: "inline-flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
-                      <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-                        <Switch
-                          checked={fixedIPFallback}
-                          onChange={(e) => setFixedIPFallback(e.target.checked)}
-                        />
-                        <span>{t("失效时回退")}</span>
-                      </label>
-                      <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-                        <Switch
-                          checked={fixedIPEvictLeases}
-                          onChange={(e) => setFixedIPEvictLeases(e.target.checked)}
-                        />
-                        <span>{t("同时释放其他 IP 租约")}</span>
-                      </label>
-                    </div>
-                  </div>
-                  <p className="muted" style={{ margin: "0 0 12px", fontSize: 13 }}>
-                    {t("从当前平台可选节点中锁定固定出口 IP（不影响原有正则/地区规则）。开启「失效时回退」后，固定 IP 全部节点不可用时将自动回退到平台其余节点，恢复后自动切回。")}
-                  </p>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                    <Select
-                      style={{ flex: "1 1 260px", maxWidth: 420 }}
-                      value={fixedIPInput}
-                      onChange={(e) => setFixedIPInput(e.target.value)}
-                    >
-                      <option value="">{t("请选择当前平台内的出口 IP")}</option>
-                      {currentFixedIP && !candidateEgressIPs.some((item) => item.egress_ip === currentFixedIP) ? (
-                        <option value={currentFixedIP}>
-                          {currentFixedIP} ({t("当前已固定 · 暂无可用节点")})
-                        </option>
-                      ) : null}
-                      {candidateEgressIPs.map((item) => (
-                        <option key={item.egress_ip} value={item.egress_ip}>
-                          {item.egress_ip}
-                          {item.region ? ` [${item.region.toUpperCase()}]` : ""}
-                          {" · "}
-                          {t("{{count}} 个节点", { count: item.node_count })}
-                        </option>
-                      ))}
-                    </Select>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={fixedIPQuery.isFetching}
-                      onClick={() => fixedIPQuery.refetch()}
-                      title={t("刷新可选出口 IP 列表")}
-                    >
-                      <RefreshCw size={14} />
-                    </Button>
-                    <Button
-                      type="button"
-                      disabled={setFixedIPMutation.isPending || !fixedIPInput.trim()}
-                      onClick={() => setFixedIPMutation.mutate()}
-                    >
-                      {setFixedIPMutation.isPending ? t("应用中...") : t("应用固定 IP")}
-                    </Button>
-                    {currentFixedIP ? (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={clearFixedIPMutation.isPending}
-                        onClick={() => clearFixedIPMutation.mutate()}
-                      >
-                        {clearFixedIPMutation.isPending ? t("取消中...") : t("取消固定")}
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
-
                 <div className="platform-drawer-section-head">
                   <h4>{t("平台配置")}</h4>
                   <p>{t("修改过滤策略与路由策略后点击保存。")}</p>
@@ -799,6 +661,66 @@ export function PlatformDetailPage() {
                         </option>
                       ))}
                     </Select>
+                  </div>
+
+                  <div className="field-group">
+                    <label
+                      className="field-label"
+                      htmlFor="detail-edit-fixed-egress-ip"
+                      style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                    >
+                      <span>{t("固定出口 IP")}</span>
+                      {currentFixedIP && currentFixedFallbackActive ? (
+                        <Badge variant="danger">{t("已回退")}</Badge>
+                      ) : null}
+                    </label>
+                    <Select
+                      id="detail-edit-fixed-egress-ip"
+                      value={fixedIPInput}
+                      onChange={(e) => setFixedIPInput(e.target.value)}
+                    >
+                      <option value="">{t("不固定（使用全部可用节点）")}</option>
+                      {currentFixedIP && !candidateEgressIPs.some((item) => item.egress_ip === currentFixedIP) ? (
+                        <option value={currentFixedIP}>
+                          {currentFixedIP} ({t("当前已固定 · 暂无可用节点")})
+                        </option>
+                      ) : null}
+                      {candidateEgressIPs.map((item) => (
+                        <option key={item.egress_ip} value={item.egress_ip}>
+                          {item.egress_ip}
+                          {item.region ? ` [${item.region.toUpperCase()}]` : ""}
+                          {" · "}
+                          {t("{{count}} 个节点", { count: item.node_count })}
+                        </option>
+                      ))}
+                    </Select>
+                    <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+                      {t("可选。留空则按平台全部可用节点正常分配；切换或清空后点击保存生效并自动释放旧租约。")}
+                    </p>
+                  </div>
+
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="detail-edit-fixed-egress-fallback" style={{ visibility: "hidden" }}>
+                      {t("固定 IP 失效时回退")}
+                    </label>
+                    <div className="subscription-switch-item">
+                      <label className="subscription-switch-label" htmlFor="detail-edit-fixed-egress-fallback">
+                        <span>{t("固定 IP 失效时回退")}</span>
+                        <span
+                          className="subscription-info-icon"
+                          title={t("开启后，当固定出口 IP 对应的全部节点不可用时，自动回退到平台其余可用节点；固定 IP 恢复后自动切回。")}
+                          aria-label={t("开启后，当固定出口 IP 对应的全部节点不可用时，自动回退到平台其余可用节点；固定 IP 恢复后自动切回。")}
+                          tabIndex={0}
+                        >
+                          <Info size={13} />
+                        </span>
+                      </label>
+                      <Switch
+                        id="detail-edit-fixed-egress-fallback"
+                        checked={fixedIPFallback}
+                        onChange={(e) => setFixedIPFallback(e.target.checked)}
+                      />
+                    </div>
                   </div>
 
                   <div

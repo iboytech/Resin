@@ -279,7 +279,6 @@ func (s *ControlPlaneService) collectPlatformCandidateEgressIPs(plat *platform.P
 	if s == nil || s.Pool == nil || plat == nil {
 		return []PlatformCandidateEgressIP{}
 	}
-	subLookup := s.Pool.MakeSubLookup()
 	var geoLookup platform.GeoLookupFunc
 	if s.GeoIP != nil {
 		geoLookup = s.GeoIP.Lookup
@@ -290,8 +289,9 @@ func (s *ControlPlaneService) collectPlatformCandidateEgressIPs(plat *platform.P
 		count  int
 	}
 	byIP := make(map[string]*agg)
-	s.Pool.Range(func(_ node.Hash, entry *node.NodeEntry) bool {
-		if !plat.MatchesBaseFilters(entry, subLookup, geoLookup) {
+	plat.View().Range(func(h node.Hash) bool {
+		entry, ok := s.Pool.GetEntry(h)
+		if !ok || entry == nil {
 			return true
 		}
 		ip := entry.GetEgressIP()
@@ -299,8 +299,8 @@ func (s *ControlPlaneService) collectPlatformCandidateEgressIPs(plat *platform.P
 			return true
 		}
 		key := ip.Unmap().String()
-		item, ok := byIP[key]
-		if !ok {
+		item, exists := byIP[key]
+		if !exists {
 			item = &agg{region: entry.GetRegion(geoLookup)}
 			byIP[key] = item
 		}
@@ -328,6 +328,15 @@ func (s *ControlPlaneService) collectPlatformCandidateEgressIPs(plat *platform.P
 	return out
 }
 
+func hasCandidateEgressIP(candidates []PlatformCandidateEgressIP, targetIP string) bool {
+	for _, c := range candidates {
+		if c.EgressIP == targetIP {
+			return true
+		}
+	}
+	return false
+}
+
 // GetPlatformFixedEgressIP returns the temporary fixed egress IP for a platform.
 func (s *ControlPlaneService) GetPlatformFixedEgressIP(platformID string) (*PlatformFixedEgressIPResponse, error) {
 	plat, ok := s.Pool.GetPlatform(platformID)
@@ -340,18 +349,20 @@ func (s *ControlPlaneService) GetPlatformFixedEgressIP(platformID string) (*Plat
 		fixedIP = fe.IP.String()
 		fallbackOnFailure = fe.Fallback
 	}
+	candidates := s.collectPlatformCandidateEgressIPs(plat)
+	fallbackActive := fixedIP != "" && fallbackOnFailure && !hasCandidateEgressIP(candidates, fixedIP)
 	return &PlatformFixedEgressIPResponse{
 		PlatformID:         platformID,
 		FixedEgressIP:      fixedIP,
 		FallbackOnFailure:  fallbackOnFailure,
-		FallbackActive:     plat.FixedEgressFallbackActive(),
+		FallbackActive:     fallbackActive,
 		RoutableNodeCount:  plat.View().Size(),
-		AvailableEgressIPs: s.collectPlatformCandidateEgressIPs(plat),
+		AvailableEgressIPs: candidates,
 	}, nil
 }
 
-// SetPlatformFixedEgressIP pins or clears a platform's temporary fixed egress IP,
-// rebuilds its routable view, and optionally evicts leases using other egress IPs.
+// SetPlatformFixedEgressIP pins or clears a platform's temporary fixed egress IP
+// and optionally evicts leases using other egress IPs.
 func (s *ControlPlaneService) SetPlatformFixedEgressIP(
 	platformID string,
 	rawIP string,
@@ -368,10 +379,11 @@ func (s *ControlPlaneService) SetPlatformFixedEgressIP(
 		return nil, invalidArg(err.Error())
 	}
 
-	s.Pool.RebuildPlatform(plat)
+	candidates := s.collectPlatformCandidateEgressIPs(plat)
+	fallbackActive := canonical != "" && fallbackOnFailure && !hasCandidateEgressIP(candidates, canonical)
 
 	evicted := 0
-	if evictOtherLeases && canonical != "" && !plat.FixedEgressFallbackActive() && s.Router != nil {
+	if evictOtherLeases && canonical != "" && !fallbackActive && s.Router != nil {
 		targetAddr := netip.MustParseAddr(canonical)
 		var accounts []string
 		s.Router.RangeLeases(platformID, func(account string, lease routing.Lease) bool {
@@ -391,9 +403,9 @@ func (s *ControlPlaneService) SetPlatformFixedEgressIP(
 		PlatformID:         platformID,
 		FixedEgressIP:      canonical,
 		FallbackOnFailure:  canonical != "" && fallbackOnFailure,
-		FallbackActive:     plat.FixedEgressFallbackActive(),
+		FallbackActive:     fallbackActive,
 		RoutableNodeCount:  plat.View().Size(),
 		EvictedLeases:      evicted,
-		AvailableEgressIPs: s.collectPlatformCandidateEgressIPs(plat),
+		AvailableEgressIPs: candidates,
 	}, nil
 }

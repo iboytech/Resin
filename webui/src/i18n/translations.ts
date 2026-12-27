@@ -782,6 +782,12 @@ Note: Once enabled, requests without authentication information are rejected ins
     "Region blacklist updated (total {{total}}, evicted {{evicted}} leases)",
   "全局出口 IP / CIDR 黑名单": "Global Egress IP / CIDR Blacklist",
   "固定出口 IP": "Pinned Egress IP",
+  "不固定（使用全部可用节点）": "Not pinned (use all routable nodes)",
+  "可选。留空则按平台全部可用节点正常分配；切换或清空后点击保存生效并自动释放旧租约。":
+    "Optional. Leave unpinned to use all routable nodes; saving applies immediately and evicts mismatched leases.",
+  "固定 IP 失效时回退": "Fallback when pinned IP fails",
+  "开启后，当固定出口 IP 对应的全部节点不可用时，自动回退到平台其余可用节点；固定 IP 恢复后自动切回。":
+    "When enabled, automatically falls back to other routable nodes if all nodes for the pinned IP fail, and switches back once recovered.",
   "失效时回退": "Fallback on failure",
   "已回退": "Fallback",
   "已回退（固定 IP {{ip}} 暂无可用节点）": "Fallback active (no healthy nodes for {{ip}})",
