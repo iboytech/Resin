@@ -143,14 +143,28 @@ function parseAuthorities(raw: string): string[] {
   return Array.from(new Set(items));
 }
 
-function parseForm(form: RuntimeConfigForm): RuntimeConfig {
-  const latencyURL = form.latency_test_url.trim();
-  if (!latencyURL) {
+function parseLatencyURLs(raw: string): string {
+  const items = Array.from(
+    new Set(
+      raw
+        .split(/[\n,]/)
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  );
+  if (items.length === 0) {
     throw new Error("延迟测试目标 URL 不能为空");
   }
-  if (!latencyURL.startsWith("http://") && !latencyURL.startsWith("https://")) {
-    throw new Error("延迟测试目标 URL 必须是 http/https 地址");
+  for (const item of items) {
+    if (!item.startsWith("http://") && !item.startsWith("https://")) {
+      throw new Error("延迟测试目标 URL 必须是 http/https 地址");
+    }
   }
+  return items.join("\n");
+}
+
+function parseForm(form: RuntimeConfigForm): RuntimeConfig {
+  const latencyURL = parseLatencyURLs(form.latency_test_url);
 
   return {
     request_log_enabled: form.request_log_enabled,
@@ -581,11 +595,16 @@ export function SystemConfigPage() {
                       </label>
                       {renderRestoreButton("latency_test_url")}
                     </div>
-                    <Input
+                    <Textarea
                       id="sys-latency-url"
+                      rows={3}
                       value={form.latency_test_url}
+                      placeholder={"https://www.gstatic.com/generate_204\nhttps://cp.cloudflare.com/generate_204"}
                       onChange={(event) => setFormField("latency_test_url", event.target.value)}
                     />
+                    <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+                      {t("支持填写多个 http/https URL（每行或逗号分隔），探测时轮询分摊流量，单端点遇到 429 限流或失败时自动切换备用 URL。")}
+                    </p>
                   </div>
 
                   <div className="field-group">

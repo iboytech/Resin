@@ -197,13 +197,42 @@ func (s *ControlPlaneService) PatchRuntimeConfig(patchJSON json.RawMessage) (*co
 	return newCfg, nil
 }
 
-func validateRuntimeConfig(cfg *config.RuntimeConfig) *ServiceError {
-	latencyURL := strings.TrimSpace(cfg.LatencyTestURL)
-	u, verr := parseHTTPAbsoluteURL("latency_test_url", latencyURL)
-	if verr != nil {
-		return verr
+func parseLatencyTestURLList(raw string) []string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == '\n' || r == '\r' || r == ','
+	})
+	seen := make(map[string]struct{}, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		u := strings.TrimSpace(part)
+		if u == "" {
+			continue
+		}
+		if _, dup := seen[u]; dup {
+			continue
+		}
+		seen[u] = struct{}{}
+		out = append(out, u)
 	}
-	latencyDomain := strings.ToLower(netutil.ExtractDomain(u.Host))
+	return out
+}
+
+func validateRuntimeConfig(cfg *config.RuntimeConfig) *ServiceError {
+	latencyURLs := parseLatencyTestURLList(cfg.LatencyTestURL)
+	if len(latencyURLs) == 0 {
+		return invalidArg("latency_test_url: must not be empty")
+	}
+	latencyDomains := make([]string, 0, len(latencyURLs))
+	for _, rawURL := range latencyURLs {
+		u, verr := parseHTTPAbsoluteURL("latency_test_url", rawURL)
+		if verr != nil {
+			return verr
+		}
+		if d := strings.ToLower(netutil.ExtractDomain(u.Host)); d != "" {
+			latencyDomains = append(latencyDomains, d)
+		}
+	}
+	cfg.LatencyTestURL = strings.Join(latencyURLs, "\n")
 	if cfg.MaxConsecutiveFailures < 0 {
 		return invalidArg("max_consecutive_failures: must be non-negative")
 	}
@@ -245,9 +274,9 @@ func validateRuntimeConfig(cfg *config.RuntimeConfig) *ServiceError {
 		return invalidArg("cache_flush_interval: must be >= 5s")
 	}
 
-	// LatencyTestURL domain must be in LatencyAuthorities.
-	// If absent, append it instead of returning an error.
-	if latencyDomain != "" {
+	// All LatencyTestURL domains must be in LatencyAuthorities.
+	// If absent, append them instead of returning an error.
+	for _, latencyDomain := range latencyDomains {
 		found := false
 		for _, authority := range cfg.LatencyAuthorities {
 			if strings.EqualFold(strings.TrimSpace(authority), latencyDomain) {

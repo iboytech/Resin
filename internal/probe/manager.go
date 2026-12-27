@@ -6,6 +6,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -73,6 +74,7 @@ type ProbeManager struct {
 	latencyTestURL                  func() string
 	latencyAuthorities              func() []string
 	onProbeEvent                    func(kind string)
+	latencyURLSeq                   atomic.Uint64
 }
 
 const (
@@ -436,17 +438,18 @@ func (m *ProbeManager) ProbeLatencySync(hash node.Hash) (*LatencyProbeResult, er
 		return nil, fmt.Errorf("node outbound not ready")
 	}
 
-	testURL := m.currentLatencyTestURL()
-	domain := netutil.ExtractDomain(testURL)
+	testURLs := m.pickLatencyProbeURLs()
 
 	// Record synchronous probe attempts for metrics parity with async paths.
 	if m.onProbeEvent != nil {
 		m.onProbeEvent("latency")
 	}
 
-	if err := m.performLatencyProbe(hash, testURL); err != nil {
+	usedURL, err := m.performLatencyProbeWithFallback(hash, testURLs...)
+	if err != nil {
 		return nil, fmt.Errorf("latency probe failed: %w", err)
 	}
+	domain := netutil.ExtractDomain(usedURL)
 
 	// Read back EWMA.
 	var ewmaMs float64
@@ -588,7 +591,7 @@ func (m *ProbeManager) executeTask(task probeTask) {
 	case probeTaskKindEgress:
 		m.probeEgress(task.key.hash, entry)
 	case probeTaskKindLatency:
-		m.probeLatency(task.key.hash, entry, m.currentLatencyTestURL())
+		m.probeLatency(task.key.hash, entry, m.pickLatencyProbeURLs()...)
 	}
 }
 
@@ -804,7 +807,7 @@ func (m *ProbeManager) probeEgress(hash node.Hash, entry *node.NodeEntry) {
 
 // probeLatency performs a latency probe against a node using the configured test URL.
 // Writes back: RecordResult, RecordLatency.
-func (m *ProbeManager) probeLatency(hash node.Hash, entry *node.NodeEntry, testURL string) {
+func (m *ProbeManager) probeLatency(hash node.Hash, entry *node.NodeEntry, testURLs ...string) {
 	if m.fetcher == nil {
 		return
 	}
@@ -818,7 +821,7 @@ func (m *ProbeManager) probeLatency(hash node.Hash, entry *node.NodeEntry, testU
 		m.onProbeEvent("latency")
 	}
 
-	if err := m.performLatencyProbe(hash, testURL); err != nil {
+	if _, err := m.performLatencyProbeWithFallback(hash, testURLs...); err != nil {
 		log.Printf("[probe] latency probe failed for %s: %v", hash.Hex(), err)
 		return
 	}
@@ -856,33 +859,122 @@ func (m *ProbeManager) performEgressProbe(hash node.Hash) (netip.Addr, egressPro
 	}
 	return ip, egressProbeNoError, nil
 }
+func isProbeEndpointRateLimited(statusCode int) bool {
+	return statusCode == 429 || statusCode == 403 || statusCode >= 500
+}
+
 func (m *ProbeManager) performLatencyProbe(hash node.Hash, testURL string) error {
-	entry, ok := m.pool.GetEntry(hash)
-	if !ok {
-		return fmt.Errorf("node not found")
-	}
-	version := entry.RoutingVersion()
-	result, err := m.fetcher(hash, testURL)
-	message := ""
-	success := err == nil
-	f := node.Feedback{Target: netutil.ExtractDomain(testURL), LastError: &message, Err: err, Relay: result.Relay}
-	if err != nil {
-		message = err.Error()
-		if !errors.Is(err, routing.ErrNoAvailableRelay) {
-			f.Result = &success
-		}
-	} else {
-		f.Result = &success
-		f.Latency = &result.Latency
-	}
-	m.pool.ApplyFeedback(hash, version, f)
+	_, err := m.performLatencyProbeWithFallback(hash, testURL)
 	return err
 }
 
-func (m *ProbeManager) currentLatencyTestURL() string {
-	testURL := defaultLatencyTestURL
-	if m.latencyTestURL != nil {
-		testURL = m.latencyTestURL()
+func (m *ProbeManager) performLatencyProbeWithFallback(hash node.Hash, testURLs ...string) (string, error) {
+	entry, ok := m.pool.GetEntry(hash)
+	if !ok {
+		return "", fmt.Errorf("node not found")
 	}
-	return testURL
+	if len(testURLs) == 0 {
+		testURLs = []string{m.currentLatencyTestURL()}
+	}
+	version := entry.RoutingVersion()
+
+	var lastURL string
+	var lastResult netutil.OutboundHTTPResult
+	var lastErr error
+
+	for idx, testURL := range testURLs {
+		lastURL = testURL
+		result, err := m.fetcher(hash, testURL)
+		lastResult = result
+		lastErr = err
+
+		if err == nil && !(len(testURLs) > 1 && isProbeEndpointRateLimited(result.StatusCode)) {
+			message := ""
+			success := true
+			f := node.Feedback{
+				Target:    netutil.ExtractDomain(testURL),
+				LastError: &message,
+				Relay:     result.Relay,
+				Result:    &success,
+				Latency:   &result.Latency,
+			}
+			m.pool.ApplyFeedback(hash, version, f)
+			return testURL, nil
+		}
+
+		if err == nil && isProbeEndpointRateLimited(result.StatusCode) {
+			lastErr = fmt.Errorf("probe endpoint %s returned HTTP %d", testURL, result.StatusCode)
+		}
+		if errors.Is(err, routing.ErrNoAvailableRelay) {
+			break
+		}
+		if idx+1 < len(testURLs) {
+			log.Printf("[probe] latency target %s failed for %s (%v), falling back to %s", testURL, hash.Hex(), lastErr, testURLs[idx+1])
+		}
+	}
+
+	message := ""
+	if lastErr != nil {
+		message = lastErr.Error()
+	}
+	success := false
+	f := node.Feedback{
+		Target:    netutil.ExtractDomain(lastURL),
+		LastError: &message,
+		Err:       lastErr,
+		Relay:     lastResult.Relay,
+	}
+	if !errors.Is(lastErr, routing.ErrNoAvailableRelay) {
+		f.Result = &success
+	}
+	m.pool.ApplyFeedback(hash, version, f)
+	return lastURL, lastErr
+}
+
+func parseLatencyTestURLs(raw string) []string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == '\n' || r == '\r' || r == ','
+	})
+	seen := make(map[string]struct{}, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		u := strings.TrimSpace(part)
+		if u == "" {
+			continue
+		}
+		if _, dup := seen[u]; dup {
+			continue
+		}
+		seen[u] = struct{}{}
+		out = append(out, u)
+	}
+	if len(out) == 0 {
+		return []string{defaultLatencyTestURL}
+	}
+	return out
+}
+
+func (m *ProbeManager) currentLatencyTestURLs() []string {
+	raw := defaultLatencyTestURL
+	if m.latencyTestURL != nil {
+		raw = m.latencyTestURL()
+	}
+	return parseLatencyTestURLs(raw)
+}
+
+func (m *ProbeManager) pickLatencyProbeURLs() []string {
+	urls := m.currentLatencyTestURLs()
+	if len(urls) <= 1 {
+		return urls
+	}
+	start := int((m.latencyURLSeq.Add(1) - 1) % uint64(len(urls)))
+	rotated := make([]string, len(urls))
+	for i := range urls {
+		rotated[i] = urls[(start+i)%len(urls)]
+	}
+	return rotated
+}
+
+func (m *ProbeManager) currentLatencyTestURL() string {
+	return m.currentLatencyTestURLs()[0]
 }

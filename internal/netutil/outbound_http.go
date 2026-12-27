@@ -40,9 +40,10 @@ type OutboundHTTPOptions struct {
 
 // OutboundHTTPResult retains the actual connection's relay on success and failure.
 type OutboundHTTPResult struct {
-	Body    []byte
-	Latency time.Duration
-	Relay   node.RelayInfo
+	Body       []byte
+	StatusCode int
+	Latency    time.Duration
+	Relay      node.RelayInfo
 }
 
 // HTTPGetViaOutbound executes an HTTP GET through the provided outbound.
@@ -142,6 +143,7 @@ func HTTPGetViaOutbound(
 		return result, err
 	}
 	defer resp.Body.Close()
+	result.StatusCode = resp.StatusCode
 
 	if opts.RequireStatusOK && resp.StatusCode != http.StatusOK {
 		return result, fmt.Errorf("outbound fetch: unexpected status %d from %s", resp.StatusCode, url)

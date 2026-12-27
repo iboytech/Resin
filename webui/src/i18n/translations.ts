@@ -274,6 +274,8 @@ Note: Once enabled, requests without authentication information are rejected ins
   "关闭（不展示外链）": "Disabled (hide link)",
   "自定义 URL 模板": "Custom URL Template",
   "自定义详查 URL 模板": "Custom Lookup URL Template",
+  "支持填写多个 http/https URL（每行或逗号分隔），探测时轮询分摊流量，单端点遇到 429 限流或失败时自动切换备用 URL。":
+    "Supports multiple http/https URLs (newline or comma separated). Probes round-robin across URLs and automatically fail over on HTTP 429 or errors.",
   "使用 {ip} 作为 IP 占位符，例如 https://ipinfo.io/{ip}。": "Use {ip} as the IP placeholder, e.g. https://ipinfo.io/{ip}.",
   "节点池与黑名单/风险结果列表点击 IP 时跳转的第三方详查站。": "External IP lookup site opened when clicking an IP in Nodes or Risk Results.",
   "在 {{site}} 查看详查报告": "Inspect full report on {{site}}",

@@ -163,7 +163,39 @@ func (s *Scanner) UpdateConfig(next Config) (Config, error) {
 	}
 	s.mu.Lock()
 	s.cfg = norm
+	var toBlock []string
+	if norm.AutoBlock && s.hooks.BlockIPs != nil {
+		for ipStr, item := range s.cache {
+			if item.Score >= norm.Threshold && !item.AutoBlocked {
+				toBlock = append(toBlock, ipStr)
+			}
+		}
+	}
 	s.mu.Unlock()
+
+	if len(toBlock) > 0 {
+		sort.Strings(toBlock)
+		if n, err := s.hooks.BlockIPs(toBlock, norm.EvictLeases); err != nil {
+			log.Printf("[risk-check] immediate auto-block on threshold update failed: %v", err)
+		} else {
+			s.mu.Lock()
+			for _, ipStr := range toBlock {
+				if item, ok := s.cache[ipStr]; ok {
+					item.AutoBlocked = true
+					s.cache[ipStr] = item
+				}
+			}
+			snapshot := make(map[string]Result, len(s.cache))
+			for k, v := range s.cache {
+				snapshot[k] = v
+			}
+			s.mu.Unlock()
+			if n > 0 {
+				_ = s.store.writeJSON(s.cachePath, snapshot)
+				log.Printf("[risk-check] threshold updated to %d: immediately auto-blocked %d cached IP(s)", norm.Threshold, n)
+			}
+		}
+	}
 	return norm, nil
 }
 
