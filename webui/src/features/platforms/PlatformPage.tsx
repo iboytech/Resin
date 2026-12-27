@@ -202,7 +202,7 @@ export function PlatformPage() {
                     {resSuffix &&
                     platform.name.length > resSuffix.length &&
                     platform.name.toLowerCase().endsWith(resSuffix) ? (
-                      <Badge variant="info">{t("自动家宽")}</Badge>
+                      <Badge variant="info">{t("自动维护")}</Badge>
                     ) : null}
                     <Badge variant={platform.id === ZERO_UUID ? "warning" : "success"}>
                       {platform.id === ZERO_UUID ? t("内置平台") : t("自定义平台")}
