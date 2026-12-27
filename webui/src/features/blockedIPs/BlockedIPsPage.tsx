@@ -746,8 +746,11 @@ export function BlockedIPsPage() {
             <h3 style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
               {t("高风险 IP 自动扫描")}
               <Badge variant={riskForm.enabled ? "success" : "neutral"}>
-                {riskForm.enabled ? t("已开启") : t("已关闭")}
+                {riskForm.enabled ? t("定时已开启") : t("定时已关闭")}
               </Badge>
+              {riskStatus?.running ? (
+                <Badge variant="warning">{t("扫描中")}</Badge>
+              ) : null}
             </h3>
             <p>{t("定时检测节点池出口 IP 风险分（7 天本地缓存防限流），命中阈值可自动加入全局黑名单。")}</p>
           </div>
@@ -865,6 +868,33 @@ export function BlockedIPsPage() {
           ) : null}
 
           <div className="field-group">
+            <label className="field-label" htmlFor="risk-proxy-platform">
+              {t("借道代理平台")}
+            </label>
+            <Select
+              id="risk-proxy-platform"
+              value={riskForm.proxy_platform_id}
+              disabled={!riskForm.proxy_on_rate_limit}
+              onChange={(e) => {
+                setRiskDirty(true);
+                setRiskForm((prev) => ({ ...prev, proxy_platform_id: e.target.value }));
+              }}
+            >
+              <option value="">{t("全部健康节点（不限平台）")}</option>
+              {availablePlatforms.map((pf) => (
+                <option key={pf.id} value={pf.id}>
+                  {pf.name} ({pf.routable_node_count})
+                </option>
+              ))}
+            </Select>
+            <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+              {riskForm.proxy_on_rate_limit
+                ? t("直连触发限流时，自动从所选平台随机挑健康节点换 IP 重试。")
+                : t("开启「限流时走代理池换 IP」后生效。")}
+            </p>
+          </div>
+
+          <div className="field-group">
             <div className="subscription-switch-item">
               <label className="subscription-switch-label" htmlFor="risk-enabled">
                 <span>{t("启用定时自动扫描")}</span>
@@ -927,32 +957,6 @@ export function BlockedIPsPage() {
               />
             </div>
           </div>
-
-          {riskForm.proxy_on_rate_limit ? (
-            <div className="field-group">
-              <label className="field-label" htmlFor="risk-proxy-platform">
-                {t("借道代理平台")}
-              </label>
-              <Select
-                id="risk-proxy-platform"
-                value={riskForm.proxy_platform_id}
-                onChange={(e) => {
-                  setRiskDirty(true);
-                  setRiskForm((prev) => ({ ...prev, proxy_platform_id: e.target.value }));
-                }}
-              >
-                <option value="">{t("全部健康节点（不限平台）")}</option>
-                {availablePlatforms.map((pf) => (
-                  <option key={pf.id} value={pf.id}>
-                    {pf.name} ({pf.routable_node_count})
-                  </option>
-                ))}
-              </Select>
-              <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
-                {t("直连触发限流时，自动从所选平台随机挑健康节点换 IP 重试。")}
-              </p>
-            </div>
-          ) : null}
 
           <div className="platform-config-actions">
             <Button type="submit" size="sm" disabled={saveRiskMutation.isPending}>

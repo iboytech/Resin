@@ -780,6 +780,10 @@ Note: Once enabled, requests without authentication information are rejected ins
   "保存地区黑名单": "Save Region Blacklist",
   "暂无地区黑名单": "No blocked regions",
   "高风险 IP 自动扫描": "Automatic High-Risk IP Scan",
+  "定时已开启": "Scheduled On",
+  "定时已关闭": "Scheduled Off",
+  "扫描中": "Scanning",
+  "开启「限流时走代理池换 IP」后生效。": "Takes effect when 'Rotate IP via proxy pool on rate limit' is enabled.",
   "定时检测节点池出口 IP 风险分（7 天本地缓存防限流），命中阈值可自动加入全局黑名单。":
     "Periodically checks pool egress IP risk scores (cached 7 days) and optionally auto-blocks high-risk IPs.",
   "立即扫描": "Scan Now",
