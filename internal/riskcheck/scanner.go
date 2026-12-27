@@ -244,9 +244,12 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 	cacheTTL := time.Duration(cfg.CacheTTLHours) * time.Hour
 	now := time.Now().UTC()
 
-	// Prune expired cache entries and enforce a hard 5000-entry cap so memory
+	// Prune expired cache entries and enforce the configured entry cap so memory
 	// and disk footprint stay bounded over long-running deployments.
-	const maxCacheEntries = 5000
+	maxCacheEntries := cfg.MaxCacheEntries
+	if maxCacheEntries <= 0 {
+		maxCacheEntries = 5000
+	}
 	s.mu.Lock()
 	for ipKey, item := range s.cache {
 		if ts, err := time.Parse(time.RFC3339, item.CheckedAt); err != nil || now.Sub(ts) >= cacheTTL {

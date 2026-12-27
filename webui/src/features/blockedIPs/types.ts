@@ -53,6 +53,7 @@ export type RiskCheckConfig = {
   proxy_platform_id: string;
   scan_interval_minutes: number;
   cache_ttl_hours: number;
+  max_cache_entries: number;
 };
 
 export type RiskCheckStatus = {

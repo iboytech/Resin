@@ -789,6 +789,7 @@ Note: Once enabled, requests without authentication information are rejected ins
   "检测数据源": "Risk Provider",
   "风险分阈值 (1-100)": "Risk Threshold (1-100)",
   "扫描间隔（分钟）": "Scan Interval (minutes)",
+  "缓存上限（条数）": "Max Cache Entries",
   "API Key（可选）": "API Key (optional)",
   "免 Key 源可留空；AbuseIPDB 必填": "Optional for keyless providers; required for AbuseIPDB",
   "启用定时自动扫描": "Enable scheduled scan",

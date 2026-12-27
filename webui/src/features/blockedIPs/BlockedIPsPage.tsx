@@ -49,6 +49,7 @@ const DEFAULT_RISK_CONFIG: RiskCheckConfig = {
   proxy_platform_id: "",
   scan_interval_minutes: 30,
   cache_ttl_hours: 168,
+  max_cache_entries: 5000,
 };
 
 function parseIPList(raw: string): string[] {
@@ -799,6 +800,23 @@ export function BlockedIPsPage() {
               onChange={(e) => {
                 setRiskDirty(true);
                 setRiskForm((prev) => ({ ...prev, scan_interval_minutes: Number(e.target.value) || 30 }));
+              }}
+            />
+          </div>
+
+          <div className="field-group">
+            <label className="field-label" htmlFor="risk-max-cache">
+              {t("缓存上限（条数）")}
+            </label>
+            <Input
+              id="risk-max-cache"
+              type="number"
+              min={100}
+              max={50000}
+              value={riskForm.max_cache_entries}
+              onChange={(e) => {
+                setRiskDirty(true);
+                setRiskForm((prev) => ({ ...prev, max_cache_entries: Number(e.target.value) || 5000 }));
               }}
             />
           </div>

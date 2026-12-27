@@ -28,6 +28,7 @@ type Config struct {
 	ProxyPlatformID     string `json:"proxy_platform_id"`     // optional platform ID for proxy pool rotation (empty = all healthy nodes)
 	ScanIntervalMinutes int    `json:"scan_interval_minutes"` // default 30
 	CacheTTLHours       int    `json:"cache_ttl_hours"`       // default 168 (7 days)
+	MaxCacheEntries     int    `json:"max_cache_entries"`     // default 5000
 }
 
 // DefaultConfig returns conservative defaults (disabled until opted in).
@@ -43,6 +44,7 @@ func DefaultConfig() Config {
 		ProxyPlatformID:     "",
 		ScanIntervalMinutes: 30,
 		CacheTTLHours:       168,
+		MaxCacheEntries:     5000,
 	}
 }
 
@@ -73,6 +75,15 @@ func (c Config) Normalize() (Config, error) {
 	}
 	if c.CacheTTLHours > 720 {
 		c.CacheTTLHours = 720
+	}
+	if c.MaxCacheEntries <= 0 {
+		c.MaxCacheEntries = 5000
+	}
+	if c.MaxCacheEntries < 100 {
+		c.MaxCacheEntries = 100
+	}
+	if c.MaxCacheEntries > 50000 {
+		c.MaxCacheEntries = 50000
 	}
 	c.APIKey = strings.TrimSpace(c.APIKey)
 	c.ProxyPlatformID = strings.TrimSpace(c.ProxyPlatformID)
