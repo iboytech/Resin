@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 
 export type SearchableSelectOption = {
   value: string;
@@ -36,7 +37,9 @@ export function SearchableSelect({
 }: SearchableSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const containerRef = useRef<HTMLDivElement>(null);
+  const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const selectedOption = useMemo(
@@ -62,189 +65,148 @@ export function SearchableSelect({
       setQuery("");
       return;
     }
+
+    const updatePosition = () => {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const openUp = spaceBelow < 240 && rect.top > spaceBelow;
+      setMenuStyle({
+        position: "fixed",
+        left: rect.left,
+        width: rect.width,
+        ...(openUp
+          ? { bottom: window.innerHeight - rect.top + 6 }
+          : { top: rect.bottom + 6 }),
+        zIndex: 1200,
+      });
+    };
+
+    updatePosition();
     const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
     const handlePointerDown = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false);
+      const target = event.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        menuRef.current?.contains(target)
+      ) {
+        return;
       }
+      setOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setOpen(false);
       }
     };
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       window.clearTimeout(timer);
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [open]);
 
   return (
-    <div ref={containerRef} style={{ position: "relative", width: "100%", ...style }}>
+    <div style={{ position: "relative", width: "100%", ...style }}>
       <button
+        ref={triggerRef}
         id={id}
         type="button"
         disabled={disabled}
-        className="ui-input"
+        className={`input searchable-select-trigger${open ? " is-open" : ""}`}
         onClick={() => setOpen((prev) => !prev)}
-        style={{
-          width: "100%",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 8,
-          textAlign: "left",
-          cursor: disabled ? "not-allowed" : "pointer",
-        }}
       >
-        <span
-          style={{
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            color: selectedOption ? "inherit" : "var(--text-muted)",
-          }}
-        >
+        <span className={`searchable-select-value${selectedOption ? "" : " is-placeholder"}`}>
           {selectedOption ? selectedOption.label : placeholder}
         </span>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0, opacity: 0.65 }}>
+        <span className="searchable-select-icons">
           {allowClear && value ? (
             <span
               role="button"
               tabIndex={-1}
               aria-label={clearLabel || "清空"}
+              className="searchable-select-clear"
               onClick={(e) => {
                 e.stopPropagation();
                 onChange("");
                 setOpen(false);
               }}
-              style={{ display: "inline-flex", alignItems: "center", padding: 2 }}
             >
               <X size={13} />
             </span>
           ) : null}
-          <ChevronDown size={14} style={{ transform: open ? "rotate(180deg)" : undefined, transition: "transform 0.15s" }} />
+          <ChevronDown
+            size={14}
+            style={{
+              transform: open ? "rotate(180deg)" : undefined,
+              transition: "transform 0.16s ease",
+            }}
+          />
         </span>
       </button>
 
-      {open ? (
-        <div
-          style={{
-            position: "absolute",
-            top: "calc(100% + 4px)",
-            left: 0,
-            right: 0,
-            zIndex: 60,
-            background: "var(--surface-solid, #ffffff)",
-            border: "1px solid var(--border-subtle, #dce3ef)",
-            borderRadius: 12,
-            boxShadow: "0 12px 28px rgba(15, 23, 42, 0.14)",
-            overflow: "hidden",
-          }}
-        >
-          <div
-            style={{
-              position: "relative",
-              padding: 8,
-              borderBottom: "1px solid var(--border-subtle, #e6ecf5)",
-            }}
-          >
-            <Search
-              size={14}
-              style={{
-                position: "absolute",
-                left: 18,
-                top: "50%",
-                transform: "translateY(-50%)",
-                opacity: 0.55,
-                pointerEvents: "none",
-              }}
-            />
-            <input
-              ref={inputRef}
-              type="text"
-              className="ui-input"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={searchPlaceholder}
-              style={{ width: "100%", paddingLeft: 30, height: 34, fontSize: 13 }}
-            />
-          </div>
-
-          <div style={{ maxHeight: 260, overflowY: "auto", padding: 4 }}>
-            {allowClear ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onChange("");
-                  setOpen(false);
-                }}
-                style={{
-                  width: "100%",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  padding: "7px 10px",
-                  border: "none",
-                  borderRadius: 8,
-                  background: value === "" ? "rgba(37, 99, 235, 0.1)" : "transparent",
-                  color: "inherit",
-                  fontSize: 13,
-                  textAlign: "left",
-                  cursor: "pointer",
-                }}
-              >
-                <span>{clearLabel || placeholder}</span>
-                {value === "" ? <Check size={14} style={{ color: "var(--accent, #2563eb)", flexShrink: 0 }} /> : null}
-              </button>
-            ) : null}
-
-            {filteredOptions.length === 0 ? (
-              <div style={{ padding: "12px 10px", textAlign: "center", fontSize: 12, color: "var(--text-muted)" }}>
-                {emptyText}
+      {open && typeof document !== "undefined"
+        ? createPortal(
+            <div ref={menuRef} className="searchable-select-menu" style={menuStyle}>
+              <div className="searchable-select-search">
+                <Search size={14} className="searchable-select-search-icon" />
+                <input
+                  ref={inputRef}
+                  type="text"
+                  className="input searchable-select-search-input"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={searchPlaceholder}
+                />
               </div>
-            ) : (
-              filteredOptions.map((opt) => {
-                const isSelected = opt.value === value;
-                return (
+
+              <div className="searchable-select-list">
+                {allowClear ? (
                   <button
-                    key={opt.value}
                     type="button"
+                    className={`searchable-select-option${value === "" ? " is-selected" : ""}`}
                     onClick={() => {
-                      onChange(opt.value);
+                      onChange("");
                       setOpen(false);
                     }}
-                    style={{
-                      width: "100%",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 8,
-                      padding: "7px 10px",
-                      border: "none",
-                      borderRadius: 8,
-                      background: isSelected ? "rgba(37, 99, 235, 0.1)" : "transparent",
-                      color: "inherit",
-                      fontSize: 13,
-                      textAlign: "left",
-                      cursor: "pointer",
-                    }}
                   >
-                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {opt.label}
-                    </span>
-                    {isSelected ? <Check size={14} style={{ color: "var(--accent, #2563eb)", flexShrink: 0 }} /> : null}
+                    <span className="searchable-select-option-label">{clearLabel || placeholder}</span>
+                    {value === "" ? <Check size={14} className="searchable-select-check" /> : null}
                   </button>
-                );
-              })
-            )}
-          </div>
-        </div>
-      ) : null}
+                ) : null}
+
+                {filteredOptions.length === 0 ? (
+                  <div className="searchable-select-empty">{emptyText}</div>
+                ) : (
+                  filteredOptions.map((opt) => {
+                    const isSelected = opt.value === value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`searchable-select-option${isSelected ? " is-selected" : ""}`}
+                        onClick={() => {
+                          onChange(opt.value);
+                          setOpen(false);
+                        }}
+                      >
+                        <span className="searchable-select-option-label">{opt.label}</span>
+                        {isSelected ? <Check size={14} className="searchable-select-check" /> : null}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
