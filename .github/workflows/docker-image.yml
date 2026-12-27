@@ -1,0 +1,107 @@
+name: Build & Push Docker Image
+
+on:
+  push:
+    branches:
+      - master
+    paths-ignore:
+      - '**.md'
+      - 'doc/**'
+  workflow_dispatch:
+
+concurrency:
+  group: docker-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-push:
+    name: Test, Build & Push GHCR Image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+
+      - name: Build WebUI
+        working-directory: ./webui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run Core Go Tests
+        env:
+          CGO_ENABLED: 0
+        run: |
+          go test -tags "with_quic with_wireguard with_grpc with_utls" \
+            ./internal/platform/... \
+            ./internal/service/... \
+            ./internal/api/... \
+            ./internal/topology/... \
+            ./internal/netutil/... \
+            ./cmd/resin/...
+
+      - name: Cross-Compile Linux Binaries (amd64 & arm64)
+        env:
+          CGO_ENABLED: 0
+        run: |
+          VERSION="master-${GITHUB_SHA::8}"
+          GIT_COMMIT="${GITHUB_SHA::8}"
+          BUILD_TIME="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          LDFLAGS="-s -w -X github.com/Resinat/Resin/internal/buildinfo.Version=${VERSION} -X github.com/Resinat/Resin/internal/buildinfo.GitCommit=${GIT_COMMIT} -X github.com/Resinat/Resin/internal/buildinfo.BuildTime=${BUILD_TIME}"
+
+          for ARCH in amd64 arm64; do
+            mkdir -p "release-bin/linux/${ARCH}"
+            GOOS=linux GOARCH="${ARCH}" go build -trimpath \
+              -tags "with_quic with_wireguard with_grpc with_utls with_embedded_tor with_naive_outbound" \
+              -ldflags="${LDFLAGS}" \
+              -o "release-bin/linux/${ARCH}/resin-linux-${ARCH}" ./cmd/resin
+            chmod +x "release-bin/linux/${ARCH}/resin-linux-${ARCH}"
+          done
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest
+            type=raw,value=master
+            type=sha,prefix=sha-,format=short
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./.github/Dockerfile.release
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
