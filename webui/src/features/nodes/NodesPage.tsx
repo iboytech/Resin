@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { AlertTriangle, Ban, Eraser, ExternalLink, Globe, Pin, RefreshCw, ShieldCheck, Sparkles, X, Zap } from "lucide-react";
+import { AlertTriangle, Eraser, ExternalLink, Globe, RefreshCw, Sparkles, X, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useLocation } from "react-router-dom";
 import { Badge } from "../../components/ui/Badge";
@@ -840,44 +840,6 @@ export function NodesPage() {
             >
               <Zap size={14} />
             </Button>
-            {node.egress_ip ? (
-              <>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  title={t("加白此出口 IP")}
-                  onClick={() => quickAllowMutation.mutate(node.egress_ip!)}
-                  disabled={quickAllowMutation.isPending || node.globally_allowed}
-                >
-                  <ShieldCheck size={14} />
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  title={t("拉黑此出口 IP")}
-                  onClick={() => quickBlockMutation.mutate(node.egress_ip!)}
-                  disabled={quickBlockMutation.isPending || node.globally_blocked}
-                >
-                  <Ban size={14} />
-                </Button>
-                {activeFilters.platform_id ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    title={t("设为当前平台固定出口 IP")}
-                    onClick={() =>
-                      quickPinMutation.mutate({
-                        platformId: activeFilters.platform_id!,
-                        ip: node.egress_ip!,
-                      })
-                    }
-                    disabled={quickPinMutation.isPending}
-                  >
-                    <Pin size={14} />
-                  </Button>
-                ) : null}
-              </>
-            ) : null}
           </div>
         );
       },
