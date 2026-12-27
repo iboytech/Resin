@@ -69,7 +69,10 @@ func (r *firstByteReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-const maxStatelessConnectAttempts = 3
+const (
+	maxStatelessConnectAttempts = 3
+	statelessRetryDialTimeout   = 4 * time.Second
+)
 
 func prepareConnectTunnel(
 	ctx context.Context,
@@ -119,7 +122,15 @@ func prepareConnectTunnel(
 			go recordLatencyForVersion(deps.health, nodeHashRaw, routed.Route.NodeVersion, domain, nil)
 		}
 
-		rawConn, err := routed.Outbound.DialContext(ctx, "tcp", M.ParseSocksaddr(target))
+		dialCtx := ctx
+		var dialCancel context.CancelFunc
+		if maxAttempts > 1 && attempt < maxAttempts-1 {
+			dialCtx, dialCancel = context.WithTimeout(ctx, statelessRetryDialTimeout)
+		}
+		rawConn, err := routed.Outbound.DialContext(dialCtx, "tcp", M.ParseSocksaddr(target))
+		if dialCancel != nil {
+			dialCancel()
+		}
 		if err != nil {
 			proxyErr := classifyConnectError(err)
 			if proxyErr == nil {
