@@ -2,12 +2,16 @@ package riskcheck
 
 import (
 	"bufio"
+	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -106,9 +110,161 @@ type blocklistEngine struct {
 
 	snap      atomic.Pointer[blocklistSnapshot]
 	refreshMu sync.Mutex
+	cacheMu   sync.RWMutex
+	cachePath string
+}
+
+type blocklistDiskCache struct {
+	LoadedFeeds  int                   `json:"loaded_feeds"`
+	TotalFeeds   int                   `json:"total_feeds"`
+	RefreshedAt  string                `json:"refreshed_at"`
+	PartialError bool                  `json:"partial_error"`
+	FeedStats    []BlocklistFeedStatus `json:"feed_stats"`
+	IPs          map[string]uint16     `json:"ips"`
+	Prefixes     map[string]uint16     `json:"prefixes"`
 }
 
 var defaultBlocklistEngine = newBlocklistEngine(defaultBlocklistFeeds, 24*time.Hour, 30*time.Minute)
+
+// InitBlocklists configures disk persistence for the built-in open-source blocklists
+// under cacheDir, loads any existing snapshot immediately, and triggers a background
+// refresh if the cache is missing or stale.
+func InitBlocklists(cacheDir string) {
+	if strings.TrimSpace(cacheDir) == "" {
+		return
+	}
+	path := filepath.Join(cacheDir, "open-blocklists-cache.json.gz")
+	defaultBlocklistEngine.SetCachePath(path)
+	if err := defaultBlocklistEngine.LoadFromDisk(); err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("[risk-check] failed to load blocklists disk cache %s: %v", path, err)
+		}
+	}
+	if snap := defaultBlocklistEngine.snap.Load(); snap == nil || defaultBlocklistEngine.needsRefresh(snap) {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			if _, err := defaultBlocklistEngine.EnsureFresh(ctx, nil); err != nil {
+				log.Printf("[risk-check] startup blocklists refresh failed: %v", err)
+			}
+		}()
+	}
+}
+
+func (e *blocklistEngine) SetCachePath(path string) {
+	e.cacheMu.Lock()
+	e.cachePath = path
+	e.cacheMu.Unlock()
+}
+
+func (e *blocklistEngine) getCachePath() string {
+	e.cacheMu.RLock()
+	defer e.cacheMu.RUnlock()
+	return e.cachePath
+}
+
+func (e *blocklistEngine) saveToDisk(snap *blocklistSnapshot) error {
+	path := e.getCachePath()
+	if path == "" || snap == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	disk := blocklistDiskCache{
+		LoadedFeeds:  snap.loadedFeeds,
+		TotalFeeds:   snap.totalFeeds,
+		RefreshedAt:  snap.refreshedAt.UTC().Format(time.RFC3339),
+		PartialError: snap.partialError,
+		FeedStats:    snap.feedStats,
+		IPs:          make(map[string]uint16, len(snap.ips)),
+		Prefixes:     make(map[string]uint16, len(snap.prefixes)),
+	}
+	for addr, mask := range snap.ips {
+		disk.IPs[addr.String()] = mask
+	}
+	for _, p := range snap.prefixes {
+		disk.Prefixes[p.prefix.String()] = p.mask
+	}
+
+	tmp := path + ".tmp"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	gz := gzip.NewWriter(f)
+	encErr := json.NewEncoder(gz).Encode(&disk)
+	gzCloseErr := gz.Close()
+	fCloseErr := f.Close()
+	if encErr != nil {
+		_ = os.Remove(tmp)
+		return encErr
+	}
+	if gzCloseErr != nil {
+		_ = os.Remove(tmp)
+		return gzCloseErr
+	}
+	if fCloseErr != nil {
+		_ = os.Remove(tmp)
+		return fCloseErr
+	}
+	return os.Rename(tmp, path)
+}
+
+func (e *blocklistEngine) LoadFromDisk() error {
+	path := e.getCachePath()
+	if path == "" {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+
+	var disk blocklistDiskCache
+	if err := json.NewDecoder(gz).Decode(&disk); err != nil {
+		return err
+	}
+	refreshedAt, err := time.Parse(time.RFC3339, disk.RefreshedAt)
+	if err != nil {
+		refreshedAt = time.Now().UTC()
+	}
+	ips := make(map[netip.Addr]uint16, len(disk.IPs))
+	for s, mask := range disk.IPs {
+		if addr, err := netip.ParseAddr(s); err == nil {
+			ips[addr.Unmap()] = mask
+		}
+	}
+	prefixes := make([]blocklistPrefix, 0, len(disk.Prefixes))
+	for s, mask := range disk.Prefixes {
+		if pfx, err := netip.ParsePrefix(s); err == nil {
+			prefixes = append(prefixes, blocklistPrefix{prefix: pfx.Masked(), mask: mask})
+		}
+	}
+	totalFeeds := disk.TotalFeeds
+	if totalFeeds <= 0 {
+		totalFeeds = len(e.feeds)
+	}
+	snap := &blocklistSnapshot{
+		ips:          ips,
+		prefixes:     prefixes,
+		loadedFeeds:  disk.LoadedFeeds,
+		totalFeeds:   totalFeeds,
+		refreshedAt:  refreshedAt,
+		partialError: disk.PartialError,
+		feedStats:    disk.FeedStats,
+	}
+	e.snap.Store(snap)
+	log.Printf("[risk-check] blocklists loaded from disk cache: feeds=%d/%d ips=%d cidrs=%d", snap.loadedFeeds, snap.totalFeeds, len(ips), len(prefixes))
+	return nil
+}
 
 func newBlocklistEngine(feeds []blocklistFeed, refreshInterval, retryInterval time.Duration) *blocklistEngine {
 	return &blocklistEngine{
@@ -199,6 +355,9 @@ func (e *blocklistEngine) refresh(ctx context.Context, client *http.Client, forc
 		feedStats:    feedStats,
 	}
 	e.snap.Store(next)
+	if err := e.saveToDisk(next); err != nil {
+		log.Printf("[risk-check] persist blocklists cache failed: %v", err)
+	}
 	log.Printf("[risk-check] blocklists refreshed: feeds=%d/%d ips=%d cidrs=%d", loaded, len(e.feeds), len(ips), len(prefixes))
 	return next, nil
 }

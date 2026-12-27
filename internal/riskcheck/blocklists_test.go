@@ -85,4 +85,25 @@ func TestBlocklistEngineMatchAndScoring(t *testing.T) {
 	if len(hits) != 0 || score != 0 || isProxy {
 		t.Fatalf("got hits=%v score=%d isProxy=%v", hits, score, isProxy)
 	}
+
+	// Verify disk persistence & reload across restarts.
+	cacheFile := t.TempDir() + "/open-blocklists-cache.json.gz"
+	eng.SetCachePath(cacheFile)
+	if _, err := eng.ForceRefresh(context.Background(), srv.Client()); err != nil {
+		t.Fatalf("ForceRefresh: %v", err)
+	}
+
+	eng2 := newBlocklistEngine(eng.feeds, time.Hour, time.Minute)
+	eng2.SetCachePath(cacheFile)
+	if err := eng2.LoadFromDisk(); err != nil {
+		t.Fatalf("LoadFromDisk: %v", err)
+	}
+	st := eng2.Status()
+	if !st.Loaded || st.LoadedFeeds != 2 || st.IPCount != 2 || st.CIDRCount != 1 {
+		t.Fatalf("unexpected reloaded status: %+v", st)
+	}
+	hits2, score2, isProxy2, err := eng2.Match(context.Background(), srv.Client(), "203.0.113.42")
+	if err != nil || len(hits2) != 2 || score2 != 100 || !isProxy2 {
+		t.Fatalf("reloaded Match failed: hits=%v score=%d isProxy=%v err=%v", hits2, score2, isProxy2, err)
+	}
 }

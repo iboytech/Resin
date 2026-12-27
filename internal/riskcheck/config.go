@@ -19,11 +19,45 @@ const (
 	ProviderAbuseIPDB      = "abuseipdb"
 )
 
+// APIKeys holds per-provider API keys for single-source and multi-source cross-validation.
+type APIKeys struct {
+	ProxyCheck string
+	IPAPI      string
+	AbuseIPDB  string
+	Legacy     string
+}
+
+// ForProvider returns the effective API key for a specific provider ID.
+func (k APIKeys) ForProvider(providerID string) string {
+	switch strings.ToLower(strings.TrimSpace(providerID)) {
+	case ProviderProxyCheck, ProviderBoth, ProviderBlocklistsBoth:
+		if k.ProxyCheck != "" {
+			return k.ProxyCheck
+		}
+		return k.Legacy
+	case ProviderIPAPI:
+		if k.IPAPI != "" {
+			return k.IPAPI
+		}
+		return k.Legacy
+	case ProviderAbuseIPDB:
+		if k.AbuseIPDB != "" {
+			return k.AbuseIPDB
+		}
+		return k.Legacy
+	default:
+		return k.Legacy
+	}
+}
+
 // Config controls automatic exit-IP risk scanning and auto-blocking.
 type Config struct {
 	Enabled             bool   `json:"enabled"`
-	Provider            string `json:"provider"`              // proxycheck | scamalytics | both
-	APIKey              string `json:"api_key"`               // optional proxycheck.io API key
+	Provider            string `json:"provider"`              // blocklists | blocklists_both | proxycheck | scamalytics | both | ipapi | abuseipdb
+	APIKey              string `json:"api_key"`               // legacy single key (auto-migrated to per-provider key)
+	ProxyCheckAPIKey    string `json:"proxycheck_api_key"`    // optional proxycheck.io API key
+	IPAPIKey            string `json:"ipapi_api_key"`         // optional ipapi.is API key (auto-joins cross-validation)
+	AbuseIPDBAPIKey     string `json:"abuseipdb_api_key"`     // optional AbuseIPDB API key (auto-joins cross-validation)
 	Threshold           int    `json:"threshold"`             // 0..100, default 75
 	AutoBlock           bool   `json:"auto_block"`            // true = auto add to blocked-ips.txt
 	EvictLeases         bool   `json:"evict_leases"`          // evict leases when auto-blocking
@@ -34,6 +68,21 @@ type Config struct {
 	MaxCacheEntries     int    `json:"max_cache_entries"`     // default 5000
 	IPLookupSite        string `json:"ip_lookup_site"`        // off | ipfinal | ippure | netcoffee | custom
 	IPLookupCustomURL   string `json:"ip_lookup_custom_url"`  // e.g. https://ipinfo.io/{ip}
+}
+
+// Keys returns the structured per-provider API keys from Config.
+func (c Config) Keys() APIKeys {
+	return APIKeys{
+		ProxyCheck: strings.TrimSpace(c.ProxyCheckAPIKey),
+		IPAPI:      strings.TrimSpace(c.IPAPIKey),
+		AbuseIPDB:  strings.TrimSpace(c.AbuseIPDBAPIKey),
+		Legacy:     strings.TrimSpace(c.APIKey),
+	}
+}
+
+// KeyForProvider returns the resolved API key for providerID.
+func (c Config) KeyForProvider(providerID string) string {
+	return c.Keys().ForProvider(providerID)
 }
 
 // DefaultConfig returns conservative defaults (disabled until opted in).
@@ -65,7 +114,28 @@ func (c Config) Normalize() (Config, error) {
 	if !ok {
 		return c, fmt.Errorf("invalid provider %q", c.Provider)
 	}
-	if p.Meta().RequiresAPIKey && strings.TrimSpace(c.APIKey) == "" {
+	c.APIKey = strings.TrimSpace(c.APIKey)
+	c.ProxyCheckAPIKey = strings.TrimSpace(c.ProxyCheckAPIKey)
+	c.IPAPIKey = strings.TrimSpace(c.IPAPIKey)
+	c.AbuseIPDBAPIKey = strings.TrimSpace(c.AbuseIPDBAPIKey)
+	// Auto-migrate legacy single api_key into the active provider's dedicated key slot.
+	if c.APIKey != "" {
+		switch c.Provider {
+		case ProviderIPAPI:
+			if c.IPAPIKey == "" {
+				c.IPAPIKey = c.APIKey
+			}
+		case ProviderAbuseIPDB:
+			if c.AbuseIPDBAPIKey == "" {
+				c.AbuseIPDBAPIKey = c.APIKey
+			}
+		case ProviderProxyCheck, ProviderBoth, ProviderBlocklistsBoth:
+			if c.ProxyCheckAPIKey == "" {
+				c.ProxyCheckAPIKey = c.APIKey
+			}
+		}
+	}
+	if p.Meta().RequiresAPIKey && c.KeyForProvider(c.Provider) == "" {
 		return c, fmt.Errorf("provider %q requires api_key", c.Provider)
 	}
 	if c.Threshold < 1 || c.Threshold > 100 {
@@ -112,6 +182,7 @@ type Result struct {
 	Score       int      `json:"score"`
 	RiskLevel   string   `json:"risk_level"`
 	Provider    string   `json:"provider"`
+	Sources     []string `json:"sources,omitempty"`
 	IsProxy     bool     `json:"is_proxy"`
 	IPType      string   `json:"ip_type,omitempty"`
 	CountryCode string   `json:"country_code,omitempty"`

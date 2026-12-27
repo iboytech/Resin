@@ -52,6 +52,9 @@ export type RiskCheckConfig = {
   enabled: boolean;
   provider: string;
   api_key: string;
+  proxycheck_api_key: string;
+  ipapi_api_key: string;
+  abuseipdb_api_key: string;
   threshold: number;
   auto_block: boolean;
   evict_leases: boolean;
@@ -89,6 +92,7 @@ export type RiskCheckResult = {
   score: number;
   risk_level: string;
   provider: string;
+  sources?: string[];
   is_proxy: boolean;
   ip_type?: string;
   country_code?: string;

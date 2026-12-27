@@ -397,8 +397,9 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 	}
 
 	checkIP := func(ipStr string) (Result, error) {
+		keys := cfg.Keys()
 		if !directRateLimited || !cfg.ProxyOnRateLimit || s.hooks.NewProxyHTTPClient == nil {
-			res, err := s.client.Check(ctx, ipStr, cfg.Provider, cfg.APIKey)
+			res, err := s.client.CheckWithKeys(ctx, nil, ipStr, cfg.Provider, keys)
 			if err == nil {
 				return res, nil
 			}
@@ -416,7 +417,7 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 				proxyErr = err
 				break
 			}
-			res, err := s.client.CheckWithClient(ctx, proxyClient, ipStr, cfg.Provider, cfg.APIKey)
+			res, err := s.client.CheckWithKeys(ctx, proxyClient, ipStr, cfg.Provider, keys)
 			if cleanup != nil {
 				cleanup()
 			}
@@ -514,8 +515,9 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 
 				var batchRes map[string]Result
 				var batchErr error
+				batchKey := cfg.KeyForProvider(cfg.Provider)
 				if !directRateLimited || !cfg.ProxyOnRateLimit || s.hooks.NewProxyHTTPClient == nil {
-					batchRes, _, batchErr = s.client.CheckBatchWithClient(ctx, nil, chunk, cfg.Provider, cfg.APIKey)
+					batchRes, _, batchErr = s.client.CheckBatchWithClient(ctx, nil, chunk, cfg.Provider, batchKey)
 					if batchErr != nil && cfg.ProxyOnRateLimit && s.hooks.NewProxyHTTPClient != nil && isRateLimitOrBlockErr(batchErr) {
 						directRateLimited = true
 						log.Printf("[risk-check] direct batch query hit rate limit (%v), switching to proxy pool", batchErr)
@@ -528,7 +530,7 @@ func (s *Scanner) RunScanOnce(ctx context.Context) {
 							batchErr = err
 							break
 						}
-						resMap, _, err := s.client.CheckBatchWithClient(ctx, proxyClient, chunk, cfg.Provider, cfg.APIKey)
+						resMap, _, err := s.client.CheckBatchWithClient(ctx, proxyClient, chunk, cfg.Provider, batchKey)
 						if cleanup != nil {
 							cleanup()
 						}
@@ -637,8 +639,9 @@ func (s *Scanner) CheckIPNow(ctx context.Context, rawIP string) (Result, error) 
 	}
 	ipStr := addr.Unmap().String()
 	cfg := s.GetConfig()
+	keys := cfg.Keys()
 
-	res, err := s.client.Check(ctx, ipStr, cfg.Provider, cfg.APIKey)
+	res, err := s.client.CheckWithKeys(ctx, nil, ipStr, cfg.Provider, keys)
 	if err != nil && cfg.ProxyOnRateLimit && s.hooks.NewProxyHTTPClient != nil && isRateLimitOrBlockErr(err) {
 		var proxyErr error
 		for attempt := 0; attempt < 3; attempt++ {
@@ -647,7 +650,7 @@ func (s *Scanner) CheckIPNow(ctx context.Context, rawIP string) (Result, error) 
 				proxyErr = pErr
 				break
 			}
-			r, cErr := s.client.CheckWithClient(ctx, proxyClient, ipStr, cfg.Provider, cfg.APIKey)
+			r, cErr := s.client.CheckWithKeys(ctx, proxyClient, ipStr, cfg.Provider, keys)
 			if cleanup != nil {
 				cleanup()
 			}

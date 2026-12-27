@@ -416,6 +416,7 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 		MatcherRuntime: a.accountMatcher,
 	}
 	riskcheck.InitOpenASN(a.envCfg.CacheDir)
+	riskcheck.InitBlocklists(a.envCfg.CacheDir)
 	riskScanner := riskcheck.NewScanner(a.envCfg.StateDir, riskcheck.Hooks{
 		CollectEgressIPs: func() []netip.Addr {
 			var ips []netip.Addr

@@ -12,8 +12,91 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
+
+// splitAPIKeys parses one or more API keys separated by newlines, commas, or semicolons.
+func splitAPIKeys(raw string) []string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '\n' || r == '\r' || r == ';'
+	})
+	seen := make(map[string]struct{}, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		k := strings.TrimSpace(p)
+		if k == "" {
+			continue
+		}
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		out = append(out, k)
+	}
+	return out
+}
+
+var (
+	keyRotationMu       sync.Mutex
+	keyRotationCounters = map[string]*atomic.Uint64{}
+)
+
+func nextKeyStartIndex(providerID string, count int) int {
+	if count <= 1 {
+		return 0
+	}
+	keyRotationMu.Lock()
+	c, ok := keyRotationCounters[providerID]
+	if !ok {
+		c = &atomic.Uint64{}
+		keyRotationCounters[providerID] = c
+	}
+	keyRotationMu.Unlock()
+	idx := c.Add(1) - 1
+	return int(idx % uint64(count))
+}
+
+func isKeyFailoverErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if isRateLimitOrBlockErr(err) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	for _, kw := range []string{"401", "402", "unauthorized", "invalid key", "exceeded", "exhausted"} {
+		if strings.Contains(msg, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func runWithKeyRotation[T any](providerID, rawKeys string, fn func(key string) (T, error)) (T, error) {
+	keys := splitAPIKeys(rawKeys)
+	if len(keys) == 0 {
+		return fn("")
+	}
+	if len(keys) == 1 {
+		return fn(keys[0])
+	}
+	start := nextKeyStartIndex(providerID, len(keys))
+	var lastErr error
+	var zero T
+	for i := 0; i < len(keys); i++ {
+		k := keys[(start+i)%len(keys)]
+		res, err := fn(k)
+		if err == nil {
+			return res, nil
+		}
+		lastErr = err
+		if !isKeyFailoverErr(err) {
+			return zero, err
+		}
+	}
+	return zero, lastErr
+}
 
 // ProviderMeta describes a registered IP risk data source for UI/API discovery.
 type ProviderMeta struct {
@@ -34,6 +117,12 @@ type Provider interface {
 // BatchProvider is an optional interface for providers supporting multi-IP batch queries.
 type BatchProvider interface {
 	CheckBatch(ctx context.Context, client *http.Client, ips []string, apiKey string) (map[string]Result, error)
+}
+
+// MultiKeyProvider is an optional interface for composite providers that can query
+// multiple upstream sources using independent per-provider API keys.
+type MultiKeyProvider interface {
+	CheckWithKeys(ctx context.Context, client *http.Client, ip string, keys APIKeys) (Result, error)
 }
 
 var (
@@ -124,6 +213,22 @@ func (c *ProviderClient) CheckWithClient(ctx context.Context, client *http.Clien
 	return p.Check(ctx, client, ip, apiKey)
 }
 
+// CheckWithKeys dispatches IP risk lookups with per-provider API keys so composite
+// providers can cross-validate across all configured keyed and keyless sources.
+func (c *ProviderClient) CheckWithKeys(ctx context.Context, client *http.Client, ip, providerID string, keys APIKeys) (Result, error) {
+	p, ok := GetProvider(providerID)
+	if !ok {
+		return Result{}, fmt.Errorf("unknown risk provider %q", providerID)
+	}
+	if client == nil {
+		client = c.httpClient
+	}
+	if mkp, ok := p.(MultiKeyProvider); ok {
+		return mkp.CheckWithKeys(ctx, client, ip, keys)
+	}
+	return p.Check(ctx, client, ip, keys.ForProvider(providerID))
+}
+
 // CheckBatchWithClient runs a multi-IP batch lookup if the provider supports BatchProvider.
 func (c *ProviderClient) CheckBatchWithClient(ctx context.Context, client *http.Client, ips []string, providerID, apiKey string) (map[string]Result, bool, error) {
 	p, ok := GetProvider(providerID)
@@ -206,14 +311,18 @@ type blocklistsBothProvider struct{}
 func (p *blocklistsBothProvider) Meta() ProviderMeta {
 	return ProviderMeta{
 		ID:             ProviderBlocklistsBoth,
-		Name:           "开源黑名单 + 双源交叉 (推荐)",
-		Description:    "先 0ms 过开源黑名单（每日自动更新），命中直接判定省额度；未命中再走 proxycheck + Scamalytics",
+		Name:           "开源黑名单 + 多源交叉 (推荐)",
+		Description:    "先 0ms 过开源黑名单，未命中再走 proxycheck + Scamalytics；配置 ipapi.is / AbuseIPDB Key 后自动加入多源并行交叉校准",
 		RequiresAPIKey: false,
 		SupportsAPIKey: true,
 	}
 }
 
 func (p *blocklistsBothProvider) Check(ctx context.Context, client *http.Client, ip, apiKey string) (Result, error) {
+	return p.CheckWithKeys(ctx, client, ip, APIKeys{ProxyCheck: apiKey, Legacy: apiKey})
+}
+
+func (p *blocklistsBothProvider) CheckWithKeys(ctx context.Context, client *http.Client, ip string, keys APIKeys) (Result, error) {
 	hits, score, isProxy, err := defaultBlocklistEngine.Match(ctx, client, ip)
 	if err == nil && len(hits) > 0 {
 		var tags []string
@@ -225,6 +334,7 @@ func (p *blocklistsBothProvider) Check(ctx context.Context, client *http.Client,
 			Score:      score,
 			RiskLevel:  scoreToLevel(score),
 			Provider:   ProviderBlocklistsBoth,
+			Sources:    []string{ProviderBlocklists},
 			IsProxy:    isProxy,
 			Tags:       tags,
 			Blacklists: hits,
@@ -233,7 +343,12 @@ func (p *blocklistsBothProvider) Check(ctx context.Context, client *http.Client,
 	}
 
 	bp, _ := GetProvider(ProviderBoth)
-	res, err := bp.Check(ctx, client, ip, apiKey)
+	var res Result
+	if mkp, ok := bp.(MultiKeyProvider); ok {
+		res, err = mkp.CheckWithKeys(ctx, client, ip, keys)
+	} else {
+		res, err = bp.Check(ctx, client, ip, keys.ForProvider(ProviderProxyCheck))
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -290,6 +405,12 @@ func parseProxyCheckEntry(ip string, entryRaw json.RawMessage) (Result, error) {
 }
 
 func (p *proxyCheckProvider) Check(ctx context.Context, client *http.Client, ip, apiKey string) (Result, error) {
+	return runWithKeyRotation(ProviderProxyCheck, apiKey, func(key string) (Result, error) {
+		return p.checkSingle(ctx, client, ip, key)
+	})
+}
+
+func (p *proxyCheckProvider) checkSingle(ctx context.Context, client *http.Client, ip, apiKey string) (Result, error) {
 	q := url.Values{}
 	q.Set("vpn", "1")
 	q.Set("risk", "1")
@@ -344,6 +465,12 @@ func (p *proxyCheckProvider) CheckBatch(ctx context.Context, client *http.Client
 	if len(ips) == 0 {
 		return map[string]Result{}, nil
 	}
+	return runWithKeyRotation(ProviderProxyCheck, apiKey, func(key string) (map[string]Result, error) {
+		return p.checkBatchSingle(ctx, client, ips, key)
+	})
+}
+
+func (p *proxyCheckProvider) checkBatchSingle(ctx context.Context, client *http.Client, ips []string, apiKey string) (map[string]Result, error) {
 	q := url.Values{}
 	q.Set("vpn", "1")
 	q.Set("risk", "1")
@@ -490,41 +617,166 @@ func combineCrossScores(pcScore int, pcIsProxy bool, scamScore int) int {
 	return (low*4 + high*6 + 5) / 10
 }
 
-// --- Built-in Provider 3: Dual-source cross-calibrated (proxycheck + scamalytics) ---
+// combineMultiCrossScores calibrates 2..N independent risk results.
+// - 2 sources: 40% lower + 60% higher (keeps max if a source confirms high-risk proxy >= 75).
+// - 3+ sources:
+//   * If >=2 sources report >=60, take average of the top two scores (strong consensus high risk).
+//   * Else if any source confirms proxy/abuser with score >=80, blend 40% median + 60% max.
+//   * Else blend 50% median + 50% mean to suppress single-source false positives on clean ISPs.
+func combineMultiCrossScores(results []Result) int {
+	n := len(results)
+	if n == 0 {
+		return 0
+	}
+	if n == 1 {
+		return results[0].Score
+	}
+	if n == 2 {
+		// Preserve exact 2-source calibration semantics.
+		strongProxy := (results[0].IsProxy && results[0].Score >= 75) || (results[1].IsProxy && results[1].Score >= 75)
+		low, high := results[0].Score, results[1].Score
+		if low > high {
+			low, high = high, low
+		}
+		if strongProxy {
+			return high
+		}
+		return (low*4 + high*6 + 5) / 10
+	}
+
+	scores := make([]int, n)
+	highConsensus := 0
+	strongSingle := false
+	sum := 0
+	for i, r := range results {
+		scores[i] = r.Score
+		sum += r.Score
+		if r.Score >= 60 {
+			highConsensus++
+		}
+		if r.IsProxy && r.Score >= 80 {
+			strongSingle = true
+		}
+	}
+	sort.Ints(scores)
+	maxScore := scores[n-1]
+	median := scores[n/2]
+	if n%2 == 0 {
+		median = (scores[n/2-1] + scores[n/2] + 1) / 2
+	}
+	if highConsensus >= 2 {
+		return (scores[n-1] + scores[n-2] + 1) / 2
+	}
+	if strongSingle {
+		return (median*4 + maxScore*6 + 5) / 10
+	}
+	mean := (sum + n/2) / n
+	return (median + mean + 1) / 2
+}
+
+// --- Built-in Provider 3: Multi-source cross-calibrated (proxycheck + scamalytics + optional ipapi/abuseipdb) ---
 
 type bothProvider struct{}
 
 func (p *bothProvider) Meta() ProviderMeta {
 	return ProviderMeta{
 		ID:             ProviderBoth,
-		Name:           "双源交叉 (proxycheck + Scamalytics)",
-		Description:    "免 Key，双源交叉校准评分，降低单源误判家宽概率",
+		Name:           "多源交叉 (proxycheck + Scamalytics + 已配 Key 源)",
+		Description:    "默认免 Key 双源交叉；填写 ipapi.is / AbuseIPDB Key 后自动并行接入多源校准",
 		RequiresAPIKey: false,
 		SupportsAPIKey: true,
 	}
 }
 
 func (p *bothProvider) Check(ctx context.Context, client *http.Client, ip, apiKey string) (Result, error) {
-	pc, _ := GetProvider(ProviderProxyCheck)
-	sc, _ := GetProvider(ProviderScamalytics)
-	r1, err1 := pc.Check(ctx, client, ip, apiKey)
-	r2, err2 := sc.Check(ctx, client, ip, "")
-	if err1 != nil && err2 != nil {
-		return Result{}, fmt.Errorf("proxycheck: %v; scamalytics: %v", err1, err2)
+	return p.CheckWithKeys(ctx, client, ip, APIKeys{ProxyCheck: apiKey, Legacy: apiKey})
+}
+
+func (p *bothProvider) CheckWithKeys(ctx context.Context, client *http.Client, ip string, keys APIKeys) (Result, error) {
+	type sourceSpec struct {
+		id  string
+		key string
 	}
-	if err1 != nil {
-		r2.Provider = ProviderBoth
-		return r2, nil
+	specs := []sourceSpec{
+		{id: ProviderProxyCheck, key: keys.ForProvider(ProviderProxyCheck)},
+		{id: ProviderScamalytics, key: ""},
 	}
-	if err2 != nil {
-		r1.Provider = ProviderBoth
-		return r1, nil
+	if strings.TrimSpace(keys.IPAPI) != "" {
+		specs = append(specs, sourceSpec{id: ProviderIPAPI, key: strings.TrimSpace(keys.IPAPI)})
 	}
-	merged := r1
+	if strings.TrimSpace(keys.AbuseIPDB) != "" {
+		specs = append(specs, sourceSpec{id: ProviderAbuseIPDB, key: strings.TrimSpace(keys.AbuseIPDB)})
+	}
+
+	type outcome struct {
+		id  string
+		res Result
+		err error
+	}
+	outcomes := make([]outcome, len(specs))
+	var wg sync.WaitGroup
+	for i, spec := range specs {
+		wg.Add(1)
+		go func(idx int, sp sourceSpec) {
+			defer wg.Done()
+			prov, ok := GetProvider(sp.id)
+			if !ok {
+				outcomes[idx] = outcome{id: sp.id, err: fmt.Errorf("provider %q not found", sp.id)}
+				return
+			}
+			r, err := prov.Check(ctx, client, ip, sp.key)
+			outcomes[idx] = outcome{id: sp.id, res: r, err: err}
+		}(i, spec)
+	}
+	wg.Wait()
+
+	var okResults []Result
+	var sources []string
+	var errMsgs []string
+	for _, o := range outcomes {
+		if o.err != nil {
+			errMsgs = append(errMsgs, fmt.Sprintf("%s: %v", o.id, o.err))
+			continue
+		}
+		okResults = append(okResults, o.res)
+		sources = append(sources, o.id)
+	}
+	if len(okResults) == 0 {
+		return Result{}, fmt.Errorf("%s", strings.Join(errMsgs, "; "))
+	}
+
+	merged := okResults[0]
 	merged.Provider = ProviderBoth
-	merged.Score = combineCrossScores(r1.Score, r1.IsProxy, r2.Score)
+	merged.Sources = sources
+	merged.Score = combineMultiCrossScores(okResults)
 	merged.RiskLevel = scoreToLevel(merged.Score)
-	merged.Tags = MergeTags(r1.Tags, r2.Tags)
+	merged.CheckedAt = time.Now().UTC().Format(time.RFC3339)
+
+	// Merge metadata & tags across all succeeded sources.
+	var allTags []string
+	proxyVotes := 0
+	strongProxy := false
+	for _, r := range okResults {
+		allTags = MergeTags(allTags, r.Tags)
+		if r.CountryCode != "" && merged.CountryCode == "" {
+			merged.CountryCode = r.CountryCode
+		}
+		if r.IPType != "" && (merged.IPType == "" || r.Provider == ProviderIPAPI) {
+			merged.IPType = r.IPType
+		}
+		if r.IsProxy {
+			proxyVotes++
+			if r.Score >= 75 {
+				strongProxy = true
+			}
+		}
+	}
+	merged.Tags = allTags
+	if len(okResults) >= 3 {
+		merged.IsProxy = proxyVotes >= 2 || strongProxy
+	} else {
+		merged.IsProxy = proxyVotes > 0 && merged.Score >= 50 || strongProxy
+	}
 	return merged, nil
 }
 
@@ -543,9 +795,15 @@ func (p *abuseIPDBProvider) Meta() ProviderMeta {
 }
 
 func (p *abuseIPDBProvider) Check(ctx context.Context, client *http.Client, ip, apiKey string) (Result, error) {
-	if strings.TrimSpace(apiKey) == "" {
+	if len(splitAPIKeys(apiKey)) == 0 {
 		return Result{}, fmt.Errorf("abuseipdb requires an API key")
 	}
+	return runWithKeyRotation(ProviderAbuseIPDB, apiKey, func(key string) (Result, error) {
+		return p.checkSingle(ctx, client, ip, key)
+	})
+}
+
+func (p *abuseIPDBProvider) checkSingle(ctx context.Context, client *http.Client, ip, apiKey string) (Result, error) {
 	endpoint := fmt.Sprintf("https://api.abuseipdb.com/api/v2/check?ipAddress=%s&maxAgeInDays=90", url.QueryEscape(ip))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -626,9 +884,15 @@ func parseIPAPIAbuserScore(raw string) int {
 }
 
 func (p *ipapiProvider) Check(ctx context.Context, client *http.Client, ip, apiKey string) (Result, error) {
-	if strings.TrimSpace(apiKey) == "" {
+	if len(splitAPIKeys(apiKey)) == 0 {
 		return Result{}, fmt.Errorf("ipapi.is requires a free API key")
 	}
+	return runWithKeyRotation(ProviderIPAPI, apiKey, func(key string) (Result, error) {
+		return p.checkSingle(ctx, client, ip, key)
+	})
+}
+
+func (p *ipapiProvider) checkSingle(ctx context.Context, client *http.Client, ip, apiKey string) (Result, error) {
 	q := url.Values{}
 	q.Set("q", ip)
 	q.Set("key", strings.TrimSpace(apiKey))

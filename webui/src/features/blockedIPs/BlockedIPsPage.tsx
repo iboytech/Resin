@@ -50,6 +50,9 @@ const DEFAULT_RISK_CONFIG: RiskCheckConfig = {
   enabled: false,
   provider: "proxycheck",
   api_key: "",
+  proxycheck_api_key: "",
+  ipapi_api_key: "",
+  abuseipdb_api_key: "",
   threshold: 75,
   auto_block: true,
   evict_leases: true,
@@ -61,6 +64,17 @@ const DEFAULT_RISK_CONFIG: RiskCheckConfig = {
   ip_lookup_site: "ipfinal",
   ip_lookup_custom_url: "",
 };
+
+function countAPIKeys(raw?: string): number {
+  if (!raw) return 0;
+  const set = new Set(
+    raw
+      .split(/[,\n\r;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+  return set.size;
+}
 
 function parseIPList(raw: string): string[] {
   return raw
@@ -754,7 +768,13 @@ export function BlockedIPsPage() {
       }),
       columnHelper.accessor("provider", {
         header: () => t("数据源"),
-        cell: (info) => <span className="muted">{info.getValue()}</span>,
+        cell: (info) => {
+          const sources = info.row.original.sources;
+          if (sources && sources.length > 0) {
+            return <span className="muted">{sources.join(" + ")}</span>;
+          }
+          return <span className="muted">{info.getValue()}</span>;
+        },
       }),
       columnHelper.accessor("auto_blocked", {
         header: () => t("状态"),
@@ -818,9 +838,9 @@ export function BlockedIPsPage() {
     <section className="geoip-page" style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
       <header className="module-header">
         <div>
-          <h2>{t("黑名单配置")}</h2>
+          <h2>{t("节点守卫")}</h2>
           <p className="module-description">
-            {t("全局黑名单配置：支持按出口 IP / CIDR 及国家/地区全局屏蔽节点，对所有平台立即生效。")}
+            {t("全局节点守卫：统一管理地区屏蔽、出口 IP 黑白名单与高风险自动巡检，对所有平台立即生效。")}
           </p>
         </div>
         <div className="detail-actions">
@@ -1291,19 +1311,89 @@ export function BlockedIPsPage() {
             />
           </div>
 
-          {selectedProviderMeta?.supports_api_key ? (
+          {riskForm.provider === "proxycheck" ||
+          riskForm.provider === "both" ||
+          riskForm.provider === "blocklists_both" ? (
             <div className="field-group">
-              <label className="field-label" htmlFor="risk-api-key">
-                {t("API Key（可选）")}
+              <label className="field-label" htmlFor="risk-proxycheck-key">
+                {t("ProxyCheck API Key（可选）")}
+                {countAPIKeys(riskForm.proxycheck_api_key) > 0 ? (
+                  <span className="muted" style={{ marginLeft: 6, fontWeight: 400, fontSize: 12 }}>
+                    ({t("已配 {{count}} 个，自动轮询", { count: countAPIKeys(riskForm.proxycheck_api_key) })})
+                  </span>
+                ) : null}
               </label>
-              <Input
-                id="risk-api-key"
-                type="password"
-                value={riskForm.api_key}
-                placeholder={t("免 Key 源可留空；AbuseIPDB 必填")}
+              <Textarea
+                id="risk-proxycheck-key"
+                rows={2}
+                spellCheck={false}
+                autoComplete="off"
+                style={{ fontFamily: "monospace", fontSize: 12 }}
+                value={riskForm.proxycheck_api_key || ""}
+                placeholder={t("留空走免 Key；支持填多个 Key（逗号或换行分隔，自动轮询与限流切换）")}
                 onChange={(e) => {
                   setRiskDirty(true);
-                  setRiskForm((prev) => ({ ...prev, api_key: e.target.value }));
+                  setRiskForm((prev) => ({ ...prev, proxycheck_api_key: e.target.value }));
+                }}
+              />
+            </div>
+          ) : null}
+
+          {riskForm.provider === "ipapi" ||
+          riskForm.provider === "both" ||
+          riskForm.provider === "blocklists_both" ? (
+            <div className="field-group">
+              <label className="field-label" htmlFor="risk-ipapi-key">
+                {riskForm.provider === "ipapi"
+                  ? t("ipapi.is API Key（必填）")
+                  : t("ipapi.is API Key（可选，填写自动加入交叉）")}
+                {countAPIKeys(riskForm.ipapi_api_key) > 0 ? (
+                  <span className="muted" style={{ marginLeft: 6, fontWeight: 400, fontSize: 12 }}>
+                    ({t("已配 {{count}} 个，自动轮询", { count: countAPIKeys(riskForm.ipapi_api_key) })})
+                  </span>
+                ) : null}
+              </label>
+              <Textarea
+                id="risk-ipapi-key"
+                rows={2}
+                spellCheck={false}
+                autoComplete="off"
+                style={{ fontFamily: "monospace", fontSize: 12 }}
+                value={riskForm.ipapi_api_key || ""}
+                placeholder={t("免费 Key 1000 次/天；支持填多个 Key（逗号或换行分隔，自动轮询）")}
+                onChange={(e) => {
+                  setRiskDirty(true);
+                  setRiskForm((prev) => ({ ...prev, ipapi_api_key: e.target.value }));
+                }}
+              />
+            </div>
+          ) : null}
+
+          {riskForm.provider === "abuseipdb" ||
+          riskForm.provider === "both" ||
+          riskForm.provider === "blocklists_both" ? (
+            <div className="field-group">
+              <label className="field-label" htmlFor="risk-abuseipdb-key">
+                {riskForm.provider === "abuseipdb"
+                  ? t("AbuseIPDB API Key（必填）")
+                  : t("AbuseIPDB API Key（可选，填写自动加入交叉）")}
+                {countAPIKeys(riskForm.abuseipdb_api_key) > 0 ? (
+                  <span className="muted" style={{ marginLeft: 6, fontWeight: 400, fontSize: 12 }}>
+                    ({t("已配 {{count}} 个，自动轮询", { count: countAPIKeys(riskForm.abuseipdb_api_key) })})
+                  </span>
+                ) : null}
+              </label>
+              <Textarea
+                id="risk-abuseipdb-key"
+                rows={2}
+                spellCheck={false}
+                autoComplete="off"
+                style={{ fontFamily: "monospace", fontSize: 12 }}
+                value={riskForm.abuseipdb_api_key || ""}
+                placeholder={t("免费 Key 1000 次/天；支持填多个 Key（逗号或换行分隔，自动轮询）")}
+                onChange={(e) => {
+                  setRiskDirty(true);
+                  setRiskForm((prev) => ({ ...prev, abuseipdb_api_key: e.target.value }));
                 }}
               />
             </div>

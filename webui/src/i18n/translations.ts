@@ -860,8 +860,11 @@ Note: Once enabled, requests without authentication information are rejected ins
   "总请求": "Total requests",
   "最近错误：{{message}}": "Recent error: {{message}}",
   "配置已更新（{{count}} 项变更）": "Config updated ({{count}} changes)",
+  "节点守卫": "Node Guard",
   "黑名单配置": "Blacklist",
   "IP 黑名单": "IP Blacklist",
+  "全局节点守卫：统一管理地区屏蔽、出口 IP 黑白名单与高风险自动巡检，对所有平台立即生效。":
+    "Global Node Guard: manage region blocks, egress IP allow/block lists, and automatic risk scanning across all platforms.",
   "全局黑名单配置：支持按出口 IP / CIDR 及国家/地区全局屏蔽节点，对所有平台立即生效。":
     "Global blacklist: block nodes across all platforms by egress IP/CIDR or country/region.",
   "全局地区黑名单": "Global Region Blacklist",
