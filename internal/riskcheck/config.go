@@ -31,7 +31,8 @@ type Config struct {
 	ScanIntervalMinutes int    `json:"scan_interval_minutes"` // default 30
 	CacheTTLHours       int    `json:"cache_ttl_hours"`       // default 168 (7 days)
 	MaxCacheEntries     int    `json:"max_cache_entries"`     // default 5000
-	IPLookupSite        string `json:"ip_lookup_site"`        // off | ipfinal | ippure | netcoffee
+	IPLookupSite        string `json:"ip_lookup_site"`        // off | ipfinal | ippure | netcoffee | custom
+	IPLookupCustomURL   string `json:"ip_lookup_custom_url"`  // e.g. https://ipinfo.io/{ip}
 }
 
 // DefaultConfig returns conservative defaults (disabled until opted in).
@@ -49,6 +50,7 @@ func DefaultConfig() Config {
 		CacheTTLHours:       168,
 		MaxCacheEntries:     5000,
 		IPLookupSite:        "ipfinal",
+		IPLookupCustomURL:   "",
 	}
 }
 
@@ -86,12 +88,19 @@ func (c Config) Normalize() (Config, error) {
 	c.APIKey = strings.TrimSpace(c.APIKey)
 	c.ProxyPlatformID = strings.TrimSpace(c.ProxyPlatformID)
 	c.IPLookupSite = strings.ToLower(strings.TrimSpace(c.IPLookupSite))
+	c.IPLookupCustomURL = strings.TrimSpace(c.IPLookupCustomURL)
 	switch c.IPLookupSite {
 	case "":
 		c.IPLookupSite = "ipfinal"
-	case "off", "ipfinal", "ippure", "netcoffee":
+	case "off", "ipfinal", "ippure", "netcoffee", "custom":
 	default:
 		c.IPLookupSite = "ipfinal"
+	}
+	if c.IPLookupCustomURL != "" && !strings.HasPrefix(c.IPLookupCustomURL, "https://") && !strings.HasPrefix(c.IPLookupCustomURL, "http://") {
+		return c, fmt.Errorf("ip_lookup_custom_url must start with http:// or https://")
+	}
+	if c.IPLookupSite == "custom" && c.IPLookupCustomURL == "" {
+		return c, fmt.Errorf("ip_lookup_custom_url is required when ip_lookup_site is custom")
 	}
 	return c, nil
 }

@@ -52,6 +52,7 @@ const DEFAULT_RISK_CONFIG: RiskCheckConfig = {
   cache_ttl_hours: 168,
   max_cache_entries: 5000,
   ip_lookup_site: "ipfinal",
+  ip_lookup_custom_url: "",
 };
 
 function parseIPList(raw: string): string[] {
@@ -381,11 +382,11 @@ export function BlockedIPsPage() {
         header: () => t("出口 IP / CIDR"),
         cell: (info) => {
           const entry = info.getValue();
-          const url = buildIPLookupUrl(riskForm.ip_lookup_site, entry);
+          const url = buildIPLookupUrl(riskForm.ip_lookup_site, entry, riskForm.ip_lookup_custom_url);
           if (!url) {
             return <code style={{ fontWeight: 600 }}>{entry}</code>;
           }
-          const siteLabel = getIPLookupLabel(riskForm.ip_lookup_site);
+          const siteLabel = getIPLookupLabel(riskForm.ip_lookup_site, riskForm.ip_lookup_custom_url);
           return (
             <a
               href={url}
@@ -441,7 +442,7 @@ export function BlockedIPsPage() {
         },
       }),
     ];
-  }, [t, deleteMutation, riskForm.ip_lookup_site]);
+  }, [t, deleteMutation, riskForm.ip_lookup_site, riskForm.ip_lookup_custom_url]);
 
   const riskColumns = useMemo(() => {
     const columnHelper = createColumnHelper<RiskCheckResult>();
@@ -450,11 +451,11 @@ export function BlockedIPsPage() {
         header: () => t("出口 IP / CIDR"),
         cell: (info) => {
           const ip = info.getValue();
-          const url = buildIPLookupUrl(riskForm.ip_lookup_site, ip);
+          const url = buildIPLookupUrl(riskForm.ip_lookup_site, ip, riskForm.ip_lookup_custom_url);
           if (!url) {
             return <code style={{ fontWeight: 600 }}>{ip}</code>;
           }
-          const siteLabel = getIPLookupLabel(riskForm.ip_lookup_site);
+          const siteLabel = getIPLookupLabel(riskForm.ip_lookup_site, riskForm.ip_lookup_custom_url);
           return (
             <a
               href={url}
@@ -541,7 +542,7 @@ export function BlockedIPsPage() {
         },
       }),
     ];
-  }, [t, riskForm.threshold, riskForm.ip_lookup_site, quickBlockSingleMutation]);
+  }, [t, riskForm.threshold, riskForm.ip_lookup_site, riskForm.ip_lookup_custom_url, quickBlockSingleMutation]);
 
   return (
     <section className="geoip-page" style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
@@ -958,11 +959,33 @@ export function BlockedIPsPage() {
                   {site.label}
                 </option>
               ))}
+              <option value="custom">{t("自定义 URL 模板")}</option>
             </Select>
             <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
               {t("节点池与黑名单/风险结果列表点击 IP 时跳转的第三方详查站。")}
             </p>
           </div>
+
+          {riskForm.ip_lookup_site === "custom" ? (
+            <div className="field-group">
+              <label className="field-label" htmlFor="risk-ip-lookup-custom-url">
+                {t("自定义详查 URL 模板")}
+              </label>
+              <Input
+                id="risk-ip-lookup-custom-url"
+                type="url"
+                value={riskForm.ip_lookup_custom_url || ""}
+                placeholder="https://ipinfo.io/{ip}"
+                onChange={(e) => {
+                  setRiskDirty(true);
+                  setRiskForm((prev) => ({ ...prev, ip_lookup_custom_url: e.target.value }));
+                }}
+              />
+              <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+                {t("使用 {ip} 作为 IP 占位符，例如 https://ipinfo.io/{ip}。")}
+              </p>
+            </div>
+          ) : null}
 
           <div
             style={{

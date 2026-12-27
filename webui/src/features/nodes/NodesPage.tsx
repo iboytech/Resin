@@ -317,6 +317,7 @@ export function NodesPage() {
     staleTime: 60_000,
   });
   const ipLookupSite = riskConfigQuery.data?.config?.ip_lookup_site ?? "ipfinal";
+  const ipLookupCustomUrl = riskConfigQuery.data?.config?.ip_lookup_custom_url ?? "";
   const subscriptions = subscriptionsQuery.data ?? [];
 
   const nodesQuery = useQuery({
@@ -580,7 +581,7 @@ export function NodesPage() {
         if (!val) {
           return <span className="muted">-</span>;
         }
-        const url = buildIPLookupUrl(ipLookupSite, val);
+        const url = buildIPLookupUrl(ipLookupSite, val, ipLookupCustomUrl);
         if (!url) {
           return (
             <div style={{ maxWidth: "120px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={val}>
@@ -588,7 +589,7 @@ export function NodesPage() {
             </div>
           );
         }
-        const siteLabel = getIPLookupLabel(ipLookupSite);
+        const siteLabel = getIPLookupLabel(ipLookupSite, ipLookupCustomUrl);
         return (
           <div style={{ maxWidth: "140px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={`${val} · ${t("在 {{site}} 查看详查报告", { site: siteLabel })}`}>
             <a

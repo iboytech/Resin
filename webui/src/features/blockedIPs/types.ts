@@ -55,6 +55,7 @@ export type RiskCheckConfig = {
   cache_ttl_hours: number;
   max_cache_entries: number;
   ip_lookup_site: string;
+  ip_lookup_custom_url: string;
 };
 
 export type RiskCheckStatus = {
