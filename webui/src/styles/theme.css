@@ -551,7 +551,7 @@ a {
   resize: vertical;
 }
 
-.searchable-select-trigger {
+button.input.searchable-select-trigger {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -559,9 +559,10 @@ a {
   text-align: left;
   cursor: pointer;
   font: inherit;
-  background: var(--surface-strong, #ffffff);
-  color: var(--text);
+  background: var(--surface-strong, #ffffff) !important;
+  color: var(--text) !important;
   min-height: 40px;
+  opacity: 1;
 }
 
 .searchable-select-trigger.is-open {

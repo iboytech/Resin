@@ -122,7 +122,7 @@ export function SearchableSelect({
         className={`input searchable-select-trigger${open ? " is-open" : ""}`}
         onClick={() => setOpen((prev) => !prev)}
       >
-        <span className={`searchable-select-value${selectedOption || allowClear ? "" : " is-placeholder"}`}>
+        <span className="searchable-select-value">
           {selectedOption ? selectedOption.label : placeholder}
         </span>
         <span className="searchable-select-icons">

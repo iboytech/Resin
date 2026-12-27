@@ -301,34 +301,43 @@ func (s *ControlPlaneService) ClearAllowedIPs() error {
 	return nil
 }
 
-// BlacklistStatusResponse represents the global blacklist master switch state.
+// BlacklistStatusResponse represents the independent global IP and region blacklist switches.
 type BlacklistStatusResponse struct {
-	Enabled       bool `json:"enabled"`
+	IPEnabled     bool `json:"ip_enabled"`
+	RegionEnabled bool `json:"region_enabled"`
 	EvictedLeases int  `json:"evicted_leases,omitempty"`
 }
 
 // GetGlobalBlacklistStatus returns whether global IP & region blacklists are enforced.
 func (s *ControlPlaneService) GetGlobalBlacklistStatus() BlacklistStatusResponse {
 	return BlacklistStatusResponse{
-		Enabled: platform.IsGlobalBlacklistEnabled(),
+		IPEnabled:     platform.IsIPBlacklistEnabled(),
+		RegionEnabled: platform.IsRegionBlacklistEnabled(),
 	}
 }
 
-// SetGlobalBlacklistEnabled toggles global blacklist enforcement without clearing stored entries.
-func (s *ControlPlaneService) SetGlobalBlacklistEnabled(enabled bool, evictLeases bool) (BlacklistStatusResponse, error) {
-	if err := platform.SetGlobalBlacklistEnabled(enabled); err != nil {
+// SetGlobalBlacklistSwitches toggles IP and/or region blacklist enforcement independently
+// without clearing stored entries.
+func (s *ControlPlaneService) SetGlobalBlacklistSwitches(ipEnabled *bool, regionEnabled *bool, evictLeases bool) (BlacklistStatusResponse, error) {
+	nextIP, nextRegion, err := platform.SetBlacklistSwitches(ipEnabled, regionEnabled)
+	if err != nil {
 		return BlacklistStatusResponse{}, internal("persist blacklist state", err)
 	}
 	if s != nil && s.Pool != nil {
 		s.Pool.RebuildAllPlatforms()
 	}
 	evicted := 0
-	if enabled && evictLeases {
-		evicted += s.evictBlockedLeasesAllPlatforms()
-		evicted += s.evictBlockedRegionLeasesAllPlatforms()
+	if evictLeases {
+		if nextIP {
+			evicted += s.evictBlockedLeasesAllPlatforms()
+		}
+		if nextRegion {
+			evicted += s.evictBlockedRegionLeasesAllPlatforms()
+		}
 	}
 	return BlacklistStatusResponse{
-		Enabled:       enabled,
+		IPEnabled:     nextIP,
+		RegionEnabled: nextRegion,
 		EvictedLeases: evicted,
 	}, nil
 }

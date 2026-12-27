@@ -126,19 +126,30 @@ export function BlockedIPsPage() {
     queryFn: getBlacklistStatus,
     refetchInterval: 30_000,
   });
-  const blacklistEnabled = blacklistStatusQuery.data?.enabled ?? true;
+  const ipBlacklistEnabled = blacklistStatusQuery.data?.ip_enabled ?? true;
+  const regionBlacklistEnabled = blacklistStatusQuery.data?.region_enabled ?? true;
 
   const toggleBlacklistMutation = useMutation({
-    mutationFn: (nextEnabled: boolean) => setBlacklistStatus(nextEnabled, true),
-    onSuccess: async (resp) => {
+    mutationFn: (patch: { ip_enabled?: boolean; region_enabled?: boolean }) =>
+      setBlacklistStatus(patch, true),
+    onSuccess: async (resp, patch) => {
       await invalidateAll();
       await queryClient.invalidateQueries({ queryKey: ["blacklist-status"] });
-      showToast(
-        "success",
-        resp.enabled
-          ? t("全局黑名单已重新开启（释放 {{evicted}} 条租约）", { evicted: resp.evicted_leases ?? 0 })
-          : t("全局黑名单已临时放开（原有名单与扫描结果已完整保留）"),
-      );
+      if (patch.region_enabled !== undefined) {
+        showToast(
+          "success",
+          resp.region_enabled
+            ? t("地区黑名单已重新开启（释放 {{evicted}} 条租约）", { evicted: resp.evicted_leases ?? 0 })
+            : t("地区黑名单已临时放开（原有地区名单已保留）"),
+        );
+      } else {
+        showToast(
+          "success",
+          resp.ip_enabled
+            ? t("出口 IP 黑名单已重新开启（释放 {{evicted}} 条租约）", { evicted: resp.evicted_leases ?? 0 })
+            : t("出口 IP 黑名单已临时放开（原有名单与扫描结果已完整保留）"),
+        );
+      }
     },
     onError: (error) => {
       showToast("error", formatApiErrorMessage(error, t));
@@ -807,25 +818,12 @@ export function BlockedIPsPage() {
     <section className="geoip-page" style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
       <header className="module-header">
         <div>
-          <h2 style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-            {t("黑名单配置")}
-            <Badge variant={blacklistEnabled ? "success" : "warning"}>
-              {blacklistEnabled ? t("生效中") : t("已临时放开")}
-            </Badge>
-          </h2>
+          <h2>{t("黑名单配置")}</h2>
           <p className="module-description">
             {t("全局黑名单配置：支持按出口 IP / CIDR 及国家/地区全局屏蔽节点，对所有平台立即生效。")}
           </p>
         </div>
         <div className="detail-actions">
-          <label className="subscription-switch-label" style={{ gap: 8, marginRight: 8 }}>
-            <Switch
-              checked={blacklistEnabled}
-              disabled={toggleBlacklistMutation.isPending}
-              onChange={(e) => toggleBlacklistMutation.mutate(e.target.checked)}
-            />
-            <span>{t("全局黑名单生效")}</span>
-          </label>
           <Button
             variant="secondary"
             size="sm"
@@ -845,11 +843,15 @@ export function BlockedIPsPage() {
         </div>
       </header>
 
-      {!blacklistEnabled ? (
+      {!ipBlacklistEnabled || !regionBlacklistEnabled ? (
         <div className="callout callout-warning">
           <AlertTriangle size={15} />
           <span>
-            {t("全局黑名单当前已临时放开：所有被拉黑的 IP 与地区已暂时恢复可用；黑名单列表与风险扫描结果均已完整保留，用完可随时重新开启。")}
+            {!ipBlacklistEnabled && !regionBlacklistEnabled
+              ? t("出口 IP 黑名单与地区黑名单均已临时放开：所有被拉黑节点已暂时恢复可用，名单与扫描结果完整保留。")
+              : !ipBlacklistEnabled
+                ? t("出口 IP 黑名单已临时放开（地区黑名单仍生效）：被拉黑 IP 已暂时恢复可用，名单与扫描结果完整保留。")
+                : t("地区黑名单已临时放开（出口 IP 黑名单仍生效）：被屏蔽地区已暂时恢复可用，地区名单完整保留。")}
           </span>
         </div>
       ) : null}
@@ -868,16 +870,29 @@ export function BlockedIPsPage() {
               <Badge variant={selectedRegions.length > 0 ? "danger" : "neutral"}>
                 {selectedRegions.length}
               </Badge>
+              <Badge variant={regionBlacklistEnabled ? "success" : "warning"}>
+                {regionBlacklistEnabled ? t("生效中") : t("已临时放开")}
+              </Badge>
             </h3>
             <p>{t("按国家/地区代码全局屏蔽出口节点（如朝鲜 KP、俄罗斯 RU、伊朗 IR），对所有平台生效。")}</p>
           </div>
-          <label className="subscription-switch-label" style={{ gap: 8 }}>
-            <Switch
-              checked={regionEvictLeases}
-              onChange={(e) => setRegionEvictLeases(e.target.checked)}
-            />
-            <span>{t("同时释放已绑定租约")}</span>
-          </label>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+            <label className="subscription-switch-label" style={{ gap: 8 }}>
+              <Switch
+                checked={regionBlacklistEnabled}
+                disabled={toggleBlacklistMutation.isPending}
+                onChange={(e) => toggleBlacklistMutation.mutate({ region_enabled: e.target.checked })}
+              />
+              <span>{t("地区黑名单生效")}</span>
+            </label>
+            <label className="subscription-switch-label" style={{ gap: 8 }}>
+              <Switch
+                checked={regionEvictLeases}
+                onChange={(e) => setRegionEvictLeases(e.target.checked)}
+              />
+              <span>{t("同时释放已绑定租约")}</span>
+            </label>
+          </div>
         </div>
 
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
@@ -963,10 +978,21 @@ export function BlockedIPsPage() {
             <h3 style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
               {t("全局出口 IP / CIDR 黑名单")}
               <Badge variant={items.length > 0 ? "danger" : "neutral"}>{items.length}</Badge>
+              <Badge variant={ipBlacklistEnabled ? "success" : "warning"}>
+                {ipBlacklistEnabled ? t("生效中") : t("已临时放开")}
+              </Badge>
             </h3>
             <p>{t("按真实出口 IP 或 CIDR 全局屏蔽节点，对所有平台立即生效，支持热加载 blocked-ips.txt。")}</p>
           </div>
           <div className="detail-actions">
+            <label className="subscription-switch-label" style={{ gap: 8, marginRight: 6 }}>
+              <Switch
+                checked={ipBlacklistEnabled}
+                disabled={toggleBlacklistMutation.isPending}
+                onChange={(e) => toggleBlacklistMutation.mutate({ ip_enabled: e.target.checked })}
+              />
+              <span>{t("IP 黑名单生效")}</span>
+            </label>
             <Button variant="secondary" size="sm" onClick={handleOpenBulkModal}>
               <FileEdit size={14} />
               {t("批量编辑")}

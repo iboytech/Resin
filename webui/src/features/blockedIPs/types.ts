@@ -1,5 +1,6 @@
 export type BlacklistStatusResponse = {
-  enabled: boolean;
+  ip_enabled: boolean;
+  region_enabled: boolean;
   evicted_leases?: number;
 };
 

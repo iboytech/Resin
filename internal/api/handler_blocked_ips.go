@@ -180,18 +180,23 @@ func HandleGetBlacklistStatus(cp *service.ControlPlaneService) http.HandlerFunc 
 func HandleSetBlacklistStatus(cp *service.ControlPlaneService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Enabled     bool  `json:"enabled"`
-			EvictLeases *bool `json:"evict_leases"`
+			IPEnabled     *bool `json:"ip_enabled"`
+			RegionEnabled *bool `json:"region_enabled"`
+			EvictLeases   *bool `json:"evict_leases"`
 		}
 		if err := DecodeBody(r, &body); err != nil {
 			writeDecodeBodyError(w, err)
+			return
+		}
+		if body.IPEnabled == nil && body.RegionEnabled == nil {
+			writeInvalidArgument(w, "ip_enabled or region_enabled must be provided")
 			return
 		}
 		evict := true
 		if body.EvictLeases != nil {
 			evict = *body.EvictLeases
 		}
-		resp, err := cp.SetGlobalBlacklistEnabled(body.Enabled, evict)
+		resp, err := cp.SetGlobalBlacklistSwitches(body.IPEnabled, body.RegionEnabled, evict)
 		if err != nil {
 			writeServiceError(w, err)
 			return

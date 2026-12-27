@@ -25,13 +25,13 @@ export async function getBlacklistStatus(): Promise<BlacklistStatusResponse> {
 }
 
 export async function setBlacklistStatus(
-  enabled: boolean,
+  patch: { ip_enabled?: boolean; region_enabled?: boolean },
   evictLeases = true,
 ): Promise<BlacklistStatusResponse> {
   return apiRequest<BlacklistStatusResponse>(blacklistStatusPath, {
     method: "PUT",
     body: {
-      enabled,
+      ...patch,
       evict_leases: evictLeases,
     },
   });
