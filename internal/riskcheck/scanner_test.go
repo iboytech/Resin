@@ -138,3 +138,20 @@ func TestSplitAPIKeysAndRotation(t *testing.T) {
 		t.Fatalf("expected 2 attempts, got %v", tried)
 	}
 }
+
+func TestCuratedResidentialASNDataset(t *testing.T) {
+	if ParseASNNumber("AS5065 Bunny Communications") != 5065 {
+		t.Fatalf("failed to parse AS5065")
+	}
+	// Known datacenter/VPS ASNs in JP must NOT be in curated residential dataset.
+	if IsCuratedResidentialASN("jp", 5065) {
+		t.Fatalf("AS5065 (Bunny) should not be curated residential in jp")
+	}
+	if IsCuratedResidentialASN("jp", 3258) {
+		t.Fatalf("AS3258 (xTom) should not be curated residential in jp")
+	}
+	// Known real residential ISP ASN (e.g. AS10279 in US) must be present.
+	if !HasCuratedResidentialCountry("us") || !IsCuratedResidentialASN("us", 10279) {
+		t.Fatalf("expected AS10279 to be in curated residential dataset for us")
+	}
+}

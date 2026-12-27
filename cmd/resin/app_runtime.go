@@ -506,10 +506,17 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 					info.IsDatacenter = true
 				case "proxy":
 					info.IsProxy = true
+				case "mobile":
+					info.IsMobile = true
 				}
 			}
 			if asnInfo.IsProxy {
 				info.IsProxy = true
+			}
+			// Admit offline only when the ASN is explicitly in the curated residential ISP dataset
+			// (33 countries, ~1,390 verified ISPs, excluding hosting/cloud/satellite ASNs).
+			if !info.IsDatacenter && !info.IsProxy && asnInfo.ASN > 0 && riskcheck.IsCuratedResidentialASN(asnInfo.Country, asnInfo.ASN) {
+				info.IsResidential = true
 			}
 		}
 		if res, ok := riskScanner.Lookup(ip.Unmap().String()); ok {
