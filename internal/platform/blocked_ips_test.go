@@ -183,3 +183,44 @@ func TestPlatformFixedEgressPreservesRoutableView(t *testing.T) {
 		t.Fatalf("expected all 2 eligible nodes to stay in routable view, got size=%d", p.View().Size())
 	}
 }
+
+func TestPromotePlatformFixedEgressIP(t *testing.T) {
+	if err := SetPlatformFixedIPsFilePath(""); err != nil {
+		t.Fatalf("SetPlatformFixedIPsFilePath: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = SetPlatformFixedEgressIP("p-promote", "", false)
+		_, _ = SetPlatformFixedEgressIP("p-strict", "", false)
+	})
+
+	ip1 := netip.MustParseAddr("198.51.100.1")
+	ip2 := netip.MustParseAddr("198.51.100.2")
+	ip3 := netip.MustParseAddr("198.51.100.3")
+
+	if _, err := SetPlatformFixedEgressIP("p-promote", ip1.String(), true); err != nil {
+		t.Fatalf("SetPlatformFixedEgressIP: %v", err)
+	}
+	// First failover promotes ip1 -> ip2.
+	active, promoted := PromotePlatformFixedEgressIP("p-promote", ip1, ip2)
+	if !promoted || active != ip2 {
+		t.Fatalf("expected promoted to %v, got active=%v promoted=%v", ip2, active, promoted)
+	}
+	// Concurrent/stale caller trying ip1 -> ip3 must converge on ip2 without overwriting.
+	active, promoted = PromotePlatformFixedEgressIP("p-promote", ip1, ip3)
+	if promoted || active != ip2 {
+		t.Fatalf("expected convergence on %v without overwrite, got active=%v promoted=%v", ip2, active, promoted)
+	}
+	// Verify persisted state stays ip2 with Fallback=true.
+	fe, ok := GetPlatformFixedEgress("p-promote")
+	if !ok || fe.IP != ip2 || !fe.Fallback {
+		t.Fatalf("unexpected fixed egress state: %+v ok=%v", fe, ok)
+	}
+
+	// Strict pin (Fallback=false) must refuse promotion.
+	if _, err := SetPlatformFixedEgressIP("p-strict", ip1.String(), false); err != nil {
+		t.Fatalf("SetPlatformFixedEgressIP strict: %v", err)
+	}
+	if active, promoted := PromotePlatformFixedEgressIP("p-strict", ip1, ip2); promoted || active.IsValid() {
+		t.Fatalf("expected strict pin to refuse promotion, got active=%v promoted=%v", active, promoted)
+	}
+}

@@ -15,9 +15,9 @@ import (
 //
 // When Fallback is false the pin is strict: if no healthy node exposes the
 // pinned IP, the platform has zero routable nodes (never silently switches IP).
-// When Fallback is true the platform temporarily routes through every node that
-// satisfies its normal filters, and switches back as soon as the pinned IP has
-// a routable node again.
+// When Fallback is true and no healthy node exposes the pinned IP, the router
+// picks a single next healthy egress IP and atomically promotes it to become
+// the platform's new pinned IP (steady failover, never flapping back).
 type FixedEgress struct {
 	IP       netip.Addr
 	Fallback bool
@@ -163,4 +163,45 @@ func SetPlatformFixedEgressIP(platformID, rawIP string, fallback bool) (string, 
 		return "", nil
 	}
 	return addr.String(), nil
+}
+
+// PromotePlatformFixedEgressIP atomically replaces a platform's pinned IP from
+// oldIP to newIP when Fallback is enabled.
+//
+// If another goroutine already promoted the platform to a different IP, it
+// returns (currentIP, false) without overwriting so concurrent requests
+// converge on a single unique egress IP.
+func PromotePlatformFixedEgressIP(platformID string, oldIP, newIP netip.Addr) (netip.Addr, bool) {
+	if !newIP.IsValid() {
+		return netip.Addr{}, false
+	}
+	oldIP = oldIP.Unmap()
+	newIP = newIP.Unmap()
+
+	platformFixedEgressMu.Lock()
+	defer platformFixedEgressMu.Unlock()
+
+	curMap := platformFixedEgress.Load()
+	if curMap == nil {
+		return netip.Addr{}, false
+	}
+	cur, ok := (*curMap)[platformID]
+	if !ok || !cur.Fallback {
+		return netip.Addr{}, false
+	}
+	if cur.IP.Unmap() != oldIP {
+		return cur.IP.Unmap(), false
+	}
+	if oldIP == newIP {
+		return newIP, false
+	}
+
+	next := make(map[string]FixedEgress, len(*curMap))
+	for k, v := range *curMap {
+		next[k] = v
+	}
+	next[platformID] = FixedEgress{IP: newIP, Fallback: true}
+	_ = persistFixedEgressLocked(next)
+	platformFixedEgress.Store(&next)
+	return newIP, true
 }

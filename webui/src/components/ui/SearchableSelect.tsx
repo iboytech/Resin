@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
 
 export type SearchableSelectOption = {
   value: string;
@@ -26,15 +27,20 @@ export function SearchableSelect({
   id,
   value,
   options,
-  placeholder = "请选择",
-  searchPlaceholder = "输入关键词搜索...",
-  emptyText = "无匹配项",
+  placeholder,
+  searchPlaceholder,
+  emptyText,
   allowClear = false,
   clearLabel,
   disabled = false,
   style,
   onChange,
 }: SearchableSelectProps) {
+  const { t } = useTranslation();
+  const resolvedPlaceholder = placeholder ?? t("请选择");
+  const resolvedSearchPlaceholder = searchPlaceholder ?? t("输入关键词搜索...");
+  const resolvedEmptyText = emptyText ?? t("无匹配项");
+  const resolvedClearLabel = clearLabel || t("清空");
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
@@ -123,14 +129,14 @@ export function SearchableSelect({
         onClick={() => setOpen((prev) => !prev)}
       >
         <span className="searchable-select-value">
-          {selectedOption ? selectedOption.label : placeholder}
+          {selectedOption ? selectedOption.label : resolvedPlaceholder}
         </span>
         <span className="searchable-select-icons">
           {allowClear && value ? (
             <span
               role="button"
               tabIndex={-1}
-              aria-label={clearLabel || "清空"}
+              aria-label={resolvedClearLabel}
               className="searchable-select-clear"
               onClick={(e) => {
                 e.stopPropagation();
@@ -162,7 +168,7 @@ export function SearchableSelect({
                   className="input searchable-select-search-input"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder={searchPlaceholder}
+                  placeholder={resolvedSearchPlaceholder}
                 />
               </div>
 
@@ -176,13 +182,13 @@ export function SearchableSelect({
                       setOpen(false);
                     }}
                   >
-                    <span className="searchable-select-option-label">{clearLabel || placeholder}</span>
+                    <span className="searchable-select-option-label">{clearLabel || resolvedPlaceholder}</span>
                     {value === "" ? <Check size={14} className="searchable-select-check" /> : null}
                   </button>
                 ) : null}
 
                 {filteredOptions.length === 0 ? (
-                  <div className="searchable-select-empty">{emptyText}</div>
+                  <div className="searchable-select-empty">{resolvedEmptyText}</div>
                 ) : (
                   filteredOptions.map((opt) => {
                     const isSelected = opt.value === value;

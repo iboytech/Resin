@@ -772,11 +772,11 @@ export function PlatformDetailPage() {
                     </label>
                     <div className="subscription-switch-item">
                       <label className="subscription-switch-label" htmlFor="detail-edit-fixed-egress-fallback">
-                        <span>{t("固定 IP 失效时回退")}</span>
+                        <span>{t("固定 IP 失效时自动切换")}</span>
                         <span
                           className="subscription-info-icon"
-                          title={t("开启后，当固定出口 IP 对应的全部节点不可用时，自动回退到平台其余可用节点；固定 IP 恢复后自动切回。")}
-                          aria-label={t("开启后，当固定出口 IP 对应的全部节点不可用时，自动回退到平台其余可用节点；固定 IP 恢复后自动切回。")}
+                          title={t("开启后，当固定出口 IP 对应的全部节点不可用时，自动切换到下一个健康出口 IP 并锁定为新的唯一出口（不再切回旧 IP）。")}
+                          aria-label={t("开启后，当固定出口 IP 对应的全部节点不可用时，自动切换到下一个健康出口 IP 并锁定为新的唯一出口（不再切回旧 IP）。")}
                           tabIndex={0}
                         >
                           <Info size={13} />
